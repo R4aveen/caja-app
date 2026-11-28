@@ -56,7 +56,22 @@ npx expo start
 
 Abre el código QR con **Expo Go**. En la pestaña **Ajustes**, pega la URL de la API y la clave de `APP_API_KEY`, y toca **Guardar y probar conexión**.
 
-Para instalarla como app de verdad: `npx eas-cli@latest build --platform android --profile preview`.
+### 4. Publicar la app
+
+**Android (APK instalable, sin Play Store):**
+
+```bash
+cd app
+npx eas-cli@latest login            # cuenta gratis en expo.dev
+npx eas-cli@latest build:configure  # la primera vez: vincula el proyecto
+npm run build:apk                   # compila en la nube (10 a 20 min) y entrega un link al .apk
+```
+
+Abre el link en el teléfono, descarga el .apk e instálalo (Android pide permitir "instalar apps desconocidas" una vez).
+
+**Web (sirve en cualquier teléfono, también iPhone):** importa el repo en Vercel como un **segundo proyecto** con **Root Directory = `app`**. El `app/vercel.json` ya trae el comando de build y la carpeta de salida. No necesita variables: la URL y la clave de la API se ponen en Ajustes. Desde el navegador del teléfono, *Agregar a pantalla de inicio* la deja como un ícono más.
+
+**iPhone nativo:** requiere cuenta de Apple Developer (USD 99 al año). Mientras tanto usa la versión web o Expo Go.
 
 ## Desarrollo sin tocar la planilla
 
