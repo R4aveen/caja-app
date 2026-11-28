@@ -1,0 +1,26 @@
+{
+  "name": "caja-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "API que conecta la app Caja con la planilla de Google Sheets",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "npx vercel@latest dev",
+    "demo": "tsx scripts/demo-server.ts"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "google-auth-library": "^11.3.4",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

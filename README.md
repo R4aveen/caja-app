@@ -1,0 +1,103 @@
+# Caja
+
+App para el teléfono que se conecta a la planilla **Calculo gastos prima** de Google Sheets: te dice cuánto puedes gastar al día hasta el próximo sueldo, te deja anotar gastos e ingresos con el formato de la planilla e importa la cartola del Banco de Chile sin duplicar movimientos.
+
+![Pantallas de la app](docs/pantallas.png)
+
+## Cómo está armado
+
+```
+app/   App en Expo (React Native, Expo Router, SDK 58)
+api/   API en Vercel que lee y escribe la planilla con una cuenta de servicio de Google
+```
+
+La app nunca toca Google directamente: le habla a la API con una clave (`x-api-key`). La API guarda las credenciales de Google, escribe en la pestaña **Caja** y lee los cálculos ya hechos en **Estadísticas** y **Resumen**. La planilla sigue siendo la fuente de verdad: lo que cambies desde la app aparece en Sheets y al revés.
+
+| Pantalla | Qué hace |
+|---|---|
+| Hoy | Cuánto puedes gastar al día, la línea del ciclo de sueldo, saldo, ritmo normal y últimos movimientos |
+| Movimientos | Lista por mes, con búsqueda y filtro de gastos o ingresos |
+| Agregar | Formulario con monto, tipo, comercio o persona y fecha; muestra cómo quedará en la planilla y su categoría |
+| Importar cartola | Lees el .xls del banco, ves qué movimientos faltan y los agregas en un toque |
+| Análisis | Mes a mes, gasto por categoría, compras por día contra tu máximo, ciclos de sueldo y proyección a 6 ciclos |
+| Ajustes | Conexión con la API y los supuestos del presupuesto (colchón, recorte, gasto hormiga, días post sueldo) |
+
+## Puesta en marcha
+
+### 1. Cuenta de servicio de Google (una vez)
+
+1. En [Google Cloud Console](https://console.cloud.google.com/) crea un proyecto y activa **Google Sheets API**.
+2. En *IAM y administración → Cuentas de servicio* crea una cuenta y genérale una clave **JSON**.
+3. Abre la planilla, pulsa **Compartir** y agrega el correo de la cuenta de servicio (termina en `iam.gserviceaccount.com`) como **Editor**.
+4. Convierte el JSON a base64: `base64 -w0 credenciales.json` (en macOS: `base64 -i credenciales.json`).
+
+No subas el JSON al repo. `.gitignore` ya ignora `*.json` de credenciales y los `.env`.
+
+### 2. API en Vercel
+
+```bash
+cd api
+npx vercel@latest link          # crea o conecta el proyecto; Root Directory: api
+npx vercel@latest env add SPREADSHEET_ID production
+npx vercel@latest env add GOOGLE_SERVICE_ACCOUNT_B64 production
+npx vercel@latest env add APP_API_KEY production      # genera una con: openssl rand -hex 32
+npx vercel@latest deploy --prod
+```
+
+También puedes importar el repo desde el panel de Vercel con **Root Directory = `api`** y cargar las mismas tres variables. Prueba que responde con `curl https://TU-API.vercel.app/api/health`.
+
+### 3. App
+
+```bash
+cd app
+npm install
+npx expo start
+```
+
+Abre el código QR con **Expo Go**. En la pestaña **Ajustes**, pega la URL de la API y la clave de `APP_API_KEY`, y toca **Guardar y probar conexión**.
+
+Para instalarla como app de verdad: `npx eas-cli@latest build --platform android --profile preview`.
+
+## Desarrollo sin tocar la planilla
+
+```bash
+cd api && npm run demo      # API local con una copia de tus datos en test/fixtures, clave "demo"
+```
+
+En Ajustes usa `http://TU-IP-LOCAL:3030` y la clave `demo`. En modo demo nada se escribe.
+
+```bash
+cd api && npm test          # formato, categorías, cálculos y escritura
+CARTOLA_SEP=ruta/cartola_sep.xls CARTOLA_OCT=ruta/cartola_oct.xls npm test   # además prueba tus cartolas reales
+cd app && npm run typecheck && npm run lint
+```
+
+## Endpoints
+
+Todos piden el header `x-api-key`, salvo `/api/health`.
+
+| Método y ruta | Uso |
+|---|---|
+| `GET /api/dashboard?month=AAAA-MM` | Presupuesto, ciclos, proyección, mes elegido con categorías y compras por día, últimos movimientos |
+| `GET /api/movements?month=AAAA-MM` | Movimientos del mes, del más nuevo al más viejo |
+| `POST /api/movements` | `{ items: [{ date, kind, name, amount }] }`; `kind`: `pago`, `traspaso_a`, `traspaso_de`, `sueldo`, `otro_ingreso`, `otro_egreso` |
+| `POST /api/import` | `{ fileBase64, commit? }`; sin `commit` solo muestra qué agregaría |
+| `PUT /api/settings` | `{ cushion, cut, antThreshold, postPaydayDays }`; escribe en Resumen!E12:E15 |
+
+## Cómo escribe en la planilla
+
+- Agrega las filas al final de **Caja** (columnas A a D) y después ordena por fecha, con los ingresos primero dentro del mismo día. La columna SALDO es una fórmula y se recalcula sola.
+- Las descripciones quedan como las tuyas: `Pago:jumbo Puente Alto`, `Traspaso A:Luna Barrientos`.
+- Al importar, compara fecha y monto contando repeticiones: si hubo dos pagos iguales el mismo día y en la planilla hay uno, agrega solo el que falta.
+- Las categorías salen de las reglas de **Estadísticas!I55:I62**. Si cambias una regla allá, la app la usa de inmediato.
+- Si mueves celdas en la planilla, actualiza `api/src/layout.ts`.
+
+## Límites conocidos
+
+- Estadísticas y Resumen tienen columnas de meses solo de septiembre a diciembre 2026. Para enero en adelante hay que ampliar esas tablas en la planilla.
+- El formato de la tabla Caja llega a la fila 507. Si se pasa, la API copia el formato a las filas nuevas.
+- El lector de cartolas está hecho para la cartola histórica del Banco de Chile.
+
+## Diseño
+
+La idea visual es **la línea del sueldo**: cada ciclo de sueldo se dibuja como una línea de Metro, con los días como estaciones y hoy como la estación actual. Las categorías usan colores de líneas, y el rojo y el verde quedan solo para "te falta" y "te sobra". La tipografía es Barlow Condensed para cifras y títulos (de letrero) y Barlow para el texto. Los detalles están en `app/src/lib/theme.ts`.

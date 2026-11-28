@@ -1,0 +1,109 @@
+import { useState } from 'react';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import { CategoryBars, DailyStrip, MonthColumns, ProjectionChart } from '@/components/charts';
+import { Choice, ErrorState, Group, Loading, Rule, Screen, Section, T } from '@/components/ui';
+import { inSentence, money, monthName, percent, shortDate } from '@/lib/format';
+import { useDashboard } from '@/lib/queries';
+import { color, space } from '@/lib/theme';
+
+export default function Analysis() {
+  const [month, setMonth] = useState<string | undefined>();
+  const q = useDashboard(month);
+  const refresh = <RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={color.line} />;
+
+  if (q.isPending) return <Screen><T v="title">Análisis</T><Loading /></Screen>;
+  if (q.error) return <Screen refresh={refresh}><T v="title">Análisis</T><ErrorState message={q.error.message} onRetry={() => void q.refetch()} /></Screen>;
+
+  const d = q.data;
+  const m = d.month;
+  const complete = d.cycles.filter((c) => c.complete);
+  const cutLabel = `Gastando ${percent(d.settings.cut)} menos`;
+
+  return (
+    <Screen refresh={refresh}>
+      <T v="title">Análisis</T>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Choice options={[...d.months].reverse().map((x) => ({ value: x.month, label: monthName(x.month) }))} value={m?.month ?? ''} onChange={setMonth} />
+      </ScrollView>
+
+      {m && (
+        <>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg }}>
+            <Stat label="Entró" value={money(m.ingresos)} tint={color.enough} />
+            <Stat label="Salió" value={money(m.egresos)} />
+            <Stat label="Quedó" value={money(m.saldo)} tint={m.saldo < 0 ? color.short : color.ink} />
+            <Stat label="Del ingreso gastaste" value={m.ingresos ? percent(m.egresos / m.ingresos) : '—'} />
+            <Stat label="Gastos hormiga" value={`${m.ants.count}, ${money(m.ants.total)}`} hint={`menores a ${money(d.settings.antThreshold)}`} />
+            <Stat label="Movimientos" value={String(m.count)} />
+          </View>
+          {m.largest && (
+            <T v="label">
+              El gasto más grande fue {inSentence(m.largest.description)}: {money(m.largest.egreso)} el {shortDate(m.largest.date)}.
+            </T>
+          )}
+
+          <Section title="En qué se fue">
+            <CategoryBars items={m.categories} order={d.categories} />
+          </Section>
+
+          <Section title="Compras por día">
+            <DailyStrip daily={m.daily} limit={d.budget.perDay} />
+          </Section>
+        </>
+      )}
+
+      <Section title="Mes a mes">
+        <MonthColumns months={d.months} selected={m?.month} onSelect={setMonth} />
+      </Section>
+
+      <Section title="Si sigues así">
+        <T v="body">
+          Con un sueldo promedio de {money(d.projection.salary)} y un gasto de {money(d.projection.spendPerCycle)} por ciclo, en 6 ciclos tendrías{' '}
+          {money(d.projection.points.at(-1)?.base)}. {cutLabel}, tendrías {money(d.projection.points.at(-1)?.withCut)}.
+        </T>
+        <ProjectionChart points={d.projection.points} cutLabel={cutLabel} />
+      </Section>
+
+      <Section title="Ciclos de sueldo">
+        <Group>
+          {d.cycles.map((c, i) => (
+            <View key={c.start}>
+              {i > 0 && <Rule />}
+              <View style={{ paddingVertical: space.md, gap: 4 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <T v="strong">
+                    {shortDate(c.start)} al {c.end ? shortDate(c.end) : 'hoy'}
+                  </T>
+                  <T v="strong" style={{ color: c.ahorro < 0 ? color.short : color.enough, fontVariant: ['tabular-nums'] }}>
+                    {money(c.ahorro, { sign: true })}
+                  </T>
+                </View>
+                <T v="small">
+                  {c.complete ? 'Ciclo completo' : 'En curso'}: gastaste {percent(c.spentShare)} del sueldo, {money(c.perDay)} al día. En los primeros {d.settings.postPaydayDays} días se fueron {money(c.firstDays)}.
+                </T>
+              </View>
+            </View>
+          ))}
+        </Group>
+        {complete.length > 0 && (
+          <T v="label">
+            En los ciclos completos ahorraste {money(complete.reduce((s, c) => s + c.ahorro, 0))} en total.
+          </T>
+        )}
+      </Section>
+    </Screen>
+  );
+}
+
+function Stat({ label, value, tint = color.ink, hint }: { label: string; value: string; tint?: string; hint?: string }) {
+  return (
+    <View style={{ width: '50%', paddingRight: space.md, gap: 2 }}>
+      <T v="label">{label}</T>
+      <T v="figure" style={{ color: tint }} adjustsFontSizeToFit numberOfLines={1}>
+        {value}
+      </T>
+      {hint ? <T v="small">{hint}</T> : null}
+    </View>
+  );
+}

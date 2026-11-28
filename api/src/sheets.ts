@@ -1,0 +1,94 @@
+import { GoogleAuth } from 'google-auth-library';
+
+const BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+let auth: GoogleAuth | null = null;
+
+function getAuth() {
+  if (auth) return auth;
+  const b64 = process.env.GOOGLE_SERVICE_ACCOUNT_B64;
+  if (!b64) throw new HttpError(500, 'Falta la variable GOOGLE_SERVICE_ACCOUNT_B64 en el servidor.');
+  const credentials = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+  auth = new GoogleAuth({ credentials, scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
+  return auth;
+}
+
+export function spreadsheetId() {
+  const id = process.env.SPREADSHEET_ID;
+  if (!id) throw new HttpError(500, 'Falta la variable SPREADSHEET_ID en el servidor.');
+  return id;
+}
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await getAuth().getAccessToken();
+  const res = await fetch(`${BASE}/${spreadsheetId()}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    if (res.status === 403)
+      throw new HttpError(502, 'Google rechazó el acceso. Comparte la planilla con el correo de la cuenta de servicio como Editor.');
+    throw new HttpError(502, `Google Sheets respondió ${res.status}: ${body.slice(0, 300)}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export type Cell = string | number | boolean | null;
+
+/** Lee varios rangos de una vez, con valores sin formato (números y fechas como número de serie). */
+export async function batchGet(ranges: string[]): Promise<Cell[][][]> {
+  if (process.env.CAJA_DEMO_FIXTURE) return demoGet(ranges);
+  const qs = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' });
+  ranges.forEach((r) => qs.append('ranges', r));
+  const data = await call<{ valueRanges: { values?: Cell[][] }[] }>(`/values:batchGet?${qs}`);
+  return data.valueRanges.map((v) => v.values ?? []);
+}
+
+/** Escribe valores tal cual (RAW): ningún texto se interpreta como fórmula. */
+export async function updateValues(range: string, values: Cell[][]) {
+  if (process.env.CAJA_DEMO_FIXTURE) return { demo: true, range, values };
+  return call(`/values/${encodeURIComponent(range)}?valueInputOption=RAW`, {
+    method: 'PUT',
+    body: JSON.stringify({ values }),
+  });
+}
+
+export async function batchUpdate(requests: unknown[]) {
+  if (process.env.CAJA_DEMO_FIXTURE) return { demo: true };
+  return call(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests }) });
+}
+
+let sheetIds: Record<string, number> | null = null;
+
+export async function sheetIdOf(title: string): Promise<number> {
+  if (process.env.CAJA_DEMO_FIXTURE) return 0;
+  if (!sheetIds) {
+    const data = await call<{ sheets: { properties: { title: string; sheetId: number } }[] }>(
+      '?fields=sheets.properties.title,sheets.properties.sheetId',
+    );
+    sheetIds = Object.fromEntries(data.sheets.map((s) => [s.properties.title, s.properties.sheetId]));
+  }
+  const id = sheetIds[title];
+  if (id === undefined) throw new HttpError(500, `La planilla no tiene la pestaña "${title}".`);
+  return id;
+}
+
+// --- Modo demo: lee una copia local de la planilla (solo desarrollo, nunca en Vercel) ---
+let demo: Record<string, Cell[][]> | null = null;
+async function demoGet(ranges: string[]) {
+  if (!demo) {
+    const { readFile } = await import('node:fs/promises');
+    demo = JSON.parse(await readFile(process.env.CAJA_DEMO_FIXTURE!, 'utf8')) as Record<string, Cell[][]>;
+  }
+  return ranges.map((r) => demo![r] ?? []);
+}

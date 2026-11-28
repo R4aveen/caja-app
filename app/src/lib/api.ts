@@ -1,0 +1,146 @@
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+import type { Kind } from './format';
+
+export interface Movement {
+  row: number;
+  date: string;
+  description: string;
+  ingreso: number | null;
+  egreso: number | null;
+  category: string;
+}
+
+export interface Settings {
+  cushion: number;
+  cut: number;
+  antThreshold: number;
+  postPaydayDays: number;
+}
+
+export interface Dashboard {
+  updatedAt: string;
+  lastMovement: string | null;
+  saldo: number;
+  settings: Settings;
+  budget: {
+    nextPayday: string | null;
+    from: string | null;
+    daysLeft: number;
+    saldo: number;
+    cushion: number;
+    available: number;
+    perDay: number;
+    perWeek: number;
+    normalPerDay: number;
+    margin: number;
+  };
+  cycles: {
+    start: string;
+    end: string | null;
+    days: number;
+    complete: boolean;
+    ingresos: number;
+    egresos: number;
+    ahorro: number;
+    spentShare: number;
+    perDay: number;
+    firstDays: number;
+  }[];
+  projection: {
+    salary: number;
+    spendPerCycle: number;
+    spendWithCut: number;
+    points: { label: string; date: string | null; base: number; withCut: number }[];
+  };
+  months: { month: string; ingresos: number; egresos: number }[];
+  month: {
+    month: string;
+    ingresos: number;
+    egresos: number;
+    saldo: number;
+    count: number;
+    ants: { count: number; total: number };
+    largest: Movement | null;
+    daily: number[];
+    categories: { name: string; total: number; count: number; share: number }[];
+  } | null;
+  recent: Movement[];
+  rules: { name: string; pattern: string }[];
+  categories: string[];
+}
+
+export interface ImportResult {
+  emittedAt: string;
+  total: number;
+  duplicates: number;
+  fresh: (Omit<Movement, 'row'>)[];
+  added: number;
+}
+
+export interface NewMovement {
+  date: string;
+  kind: Kind;
+  name: string;
+  amount: number;
+}
+
+// --- conexión guardada en el teléfono ---
+const KEY_URL = 'caja.apiUrl';
+const KEY_TOKEN = 'caja.apiKey';
+
+export interface Connection {
+  url: string;
+  key: string;
+}
+
+const store = {
+  get: (k: string) => (Platform.OS === 'web' ? Promise.resolve(localStorage.getItem(k)) : SecureStore.getItemAsync(k)),
+  set: (k: string, v: string) => (Platform.OS === 'web' ? Promise.resolve(localStorage.setItem(k, v)) : SecureStore.setItemAsync(k, v)),
+};
+
+export async function loadConnection(): Promise<Connection | null> {
+  const [url, key] = await Promise.all([store.get(KEY_URL), store.get(KEY_TOKEN)]);
+  return url && key ? { url, key } : null;
+}
+
+export async function saveConnection(c: Connection) {
+  await Promise.all([store.set(KEY_URL, c.url.trim().replace(/\/+$/, '')), store.set(KEY_TOKEN, c.key.trim())]);
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, conn?: Connection): Promise<T> {
+  const c = conn ?? (await loadConnection());
+  if (!c) throw new ApiError('Falta conectar la planilla. Ve a Ajustes.', 0);
+  let res: Response;
+  try {
+    res = await fetch(`${c.url}/api${path}`, {
+      ...init,
+      headers: { 'content-type': 'application/json', 'x-api-key': c.key, ...init.headers },
+    });
+  } catch {
+    throw new ApiError('No hay conexión con el servidor. Revisa tu internet o la URL en Ajustes.', 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError((data as { error?: string }).error ?? `El servidor respondió ${res.status}.`, res.status);
+  return data as T;
+}
+
+export const api = {
+  dashboard: (month?: string) => request<Dashboard>(`/dashboard${month ? `?month=${month}` : ''}`),
+  movements: (month?: string) => request<{ movements: Movement[]; categories: string[] }>(`/movements${month ? `?month=${month}` : ''}`),
+  add: (items: NewMovement[]) => request<{ added: number }>('/movements', { method: 'POST', body: JSON.stringify({ items }) }),
+  importPreview: (fileBase64: string) => request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64 }) }),
+  importCommit: (fileBase64: string) =>
+    request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, commit: true }) }),
+  settings: (s: Partial<Settings>) => request<{ settings: Settings }>('/settings', { method: 'PUT', body: JSON.stringify(s) }),
+  test: (conn: Connection) => request<Dashboard>('/dashboard', {}, conn),
+};

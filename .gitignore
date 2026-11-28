@@ -1,0 +1,18 @@
+node_modules/
+.expo/
+dist/
+web-build/
+.vercel/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+# credenciales de Google: nunca al repo
+credenciales*.json
+*service-account*.json
+*-sa.json
+# generados por Expo (CNG)
+app/ios/
+app/android/
+app/expo-env.d.ts
