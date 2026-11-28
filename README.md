@@ -62,10 +62,12 @@ Abre el código QR con **Expo Go**. En la pestaña **Ajustes**, pega la URL de l
 
 ```bash
 cd app
-npx eas-cli@latest login            # cuenta gratis en expo.dev
-npx eas-cli@latest build:configure  # la primera vez: vincula el proyecto
+npm exec --yes -- eas-cli@latest login            # cuenta gratis en expo.dev
+npm exec --yes -- eas-cli@latest build:configure  # la primera vez: vincula el proyecto
 npm run build:apk                   # compila en la nube (10 a 20 min) y entrega un link al .apk
 ```
+
+Se usa `npm exec` en vez de `npx` para no depender de un `npx` viejo instalado aparte (da el error `cb.apply is not a function`).
 
 Abre el link en el teléfono, descarga el .apk e instálalo (Android pide permitir "instalar apps desconocidas" una vez).
 
