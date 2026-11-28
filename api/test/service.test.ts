@@ -44,6 +44,18 @@ describe('dashboard', () => {
     expect(d.month!.categories.reduce((s, c) => s + c.total, 0)).toBe(1849491);
     expect(d.month!.ants).toEqual({ count: 26, total: 67231 });
     expect(d.budget.nextPayday).toBe('2026-12-25');
+    expect(d.week).toHaveLength(7);
+  });
+  it('arma los últimos 7 días separando compras de traspasos', async () => {
+    const { todayInChile } = await import('../src/service.js');
+    expect(todayInChile(new Date('2026-11-29T02:00:00Z'))).toBe('2026-11-28');
+    vi.setSystemTime(new Date('2026-11-26T15:00:00Z'));
+    const d = await getDashboard();
+    vi.useRealTimers();
+    const day = d.week.at(-1)!;
+    expect(day.date).toBe('2026-11-26');
+    expect(day.spent).toBe(3297 + 2690 + 500000 + 10750 + 7640 + 15000 + 15000 + 6190 + 10000);
+    expect(day.purchases).toBe(3297 + 2690 + 10750 + 7640 + 6190);
   });
   it('lista movimientos del más nuevo al más viejo', async () => {
     const { movements } = await listMovements('2026-10');

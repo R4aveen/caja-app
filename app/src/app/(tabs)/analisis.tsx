@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { RefreshControl, View } from 'react-native';
 import { CategoryBars, DailyStrip, MonthColumns, ProjectionChart } from '@/components/charts';
-import { Choice, ErrorState, Group, Loading, Rule, Screen, Section, T } from '@/components/ui';
-import { inSentence, money, monthName, percent, shortDate } from '@/lib/format';
+import { ErrorState, Group, Loading, Rule, Screen, Section, T } from '@/components/ui';
+import { inSentence, money, percent, shortDate } from '@/lib/format';
+import { MonthSwitcher } from '@/components/metro';
 import { useDashboard } from '@/lib/queries';
 import { color, space } from '@/lib/theme';
 
@@ -23,9 +24,7 @@ export default function Analysis() {
     <Screen refresh={refresh}>
       <T v="title">Análisis</T>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <Choice options={[...d.months].reverse().map((x) => ({ value: x.month, label: monthName(x.month) }))} value={m?.month ?? ''} onChange={setMonth} />
-      </ScrollView>
+      <MonthSwitcher months={d.months.map((x) => x.month)} value={m?.month} onChange={setMonth} />
 
       {m && (
         <>

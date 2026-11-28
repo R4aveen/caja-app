@@ -3,49 +3,12 @@ import { View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { compact, money, monthShort, percent, shortDate } from '@/lib/format';
 import { categoryColor, color, font, space } from '@/lib/theme';
+import { Bullet } from './metro';
 import { LineDot, T } from './ui';
 
 function useWidth(initial = 320) {
   const [w, setW] = useState(initial);
   return [w, (e: LayoutChangeEvent) => setW(Math.max(200, e.nativeEvent.layout.width))] as const;
-}
-
-/**
- * La línea del sueldo: del último sueldo al próximo, con una estación por semana y "Hoy" marcado.
- * Lo recorrido va en azul sólido; lo que falta, en el tramo claro.
- */
-export function SalaryLine({ start, today, end }: { start: string; today: string; end: string }) {
-  const [w, onLayout] = useWidth();
-  const total = Math.max(1, (Date.parse(end) - Date.parse(start)) / 86_400_000);
-  const done = Math.min(total, Math.max(0, (Date.parse(today) - Date.parse(start)) / 86_400_000));
-  const pad = 10;
-  const x = (d: number) => pad + ((w - pad * 2) * d) / total;
-  const y = 22;
-  const weeks = Array.from({ length: Math.floor(total / 7) }, (_, i) => (i + 1) * 7).filter((d) => d < total - 2);
-  const todayX = x(done);
-  const label = (text: string, at: number, anchor: 'start' | 'middle' | 'end', bold = false) => (
-    <SvgText x={at} y={y + 32} fontSize={13} fontFamily={bold ? font.bodyBold : font.body} fill={bold ? color.ink : color.inkSoft} textAnchor={anchor}>
-      {text}
-    </SvgText>
-  );
-  const nearEdge = todayX - x(0) < 48 || x(total) - todayX < 48;
-  return (
-    <View onLayout={onLayout} accessible accessibilityLabel={`Ciclo de sueldo del ${shortDate(start)} al ${shortDate(end)}. Hoy vas en el día ${Math.round(done)} de ${Math.round(total)}.`}>
-      <Svg width={w} height={64}>
-        <Line x1={x(0)} y1={y} x2={x(total)} y2={y} stroke={color.track} strokeWidth={8} strokeLinecap="round" />
-        <Line x1={x(0)} y1={y} x2={todayX} y2={y} stroke={color.line} strokeWidth={8} strokeLinecap="round" />
-        {weeks.map((d) => (
-          <Circle key={d} cx={x(d)} cy={y} r={3} fill={d <= done ? '#fff' : color.surface} opacity={d <= done ? 0.9 : 1} />
-        ))}
-        <Circle cx={x(0)} cy={y} r={8} fill="#fff" stroke={color.line} strokeWidth={4} />
-        <Circle cx={x(total)} cy={y} r={8} fill="#fff" stroke={color.track} strokeWidth={4} />
-        <Circle cx={todayX} cy={y} r={11} fill="#fff" stroke={color.ink} strokeWidth={4} />
-        {label(shortDate(start), x(0) - 4, 'start')}
-        {label(shortDate(end), x(total) + 4, 'end')}
-        {!nearEdge && label('Hoy', todayX, 'middle', true)}
-      </Svg>
-    </View>
-  );
 }
 
 /** Barras horizontales por categoría, con el color de línea de cada una. */
@@ -68,7 +31,7 @@ export function CategoryBars({
         return (
           <View key={i.name} style={{ gap: 6 }} accessible accessibilityLabel={`${i.name}: ${money(i.total)}, ${percent(i.share)} del gasto`}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-              <LineDot c={c} />
+              <Bullet category={i.name} order={order} s={26} />
               <T v="body" style={{ flex: 1 }} numberOfLines={1} onPress={onPress ? () => onPress(i.name) : undefined}>
                 {i.name}
               </T>
@@ -76,7 +39,7 @@ export function CategoryBars({
                 {money(i.total)}
               </T>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: 20 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: 34 }}>
               <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: color.rule }}>
                 <View style={{ width: `${(i.total / max) * 100}%`, height: 6, borderRadius: 3, backgroundColor: c }} />
               </View>

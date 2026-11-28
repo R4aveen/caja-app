@@ -2,7 +2,8 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
-import { Button, Choice, Field, Group, LineDot, Notice, Screen, T, TextLink } from '@/components/ui';
+import { Bullet } from '@/components/metro';
+import { Button, Choice, Field, Group, Notice, Screen, T, TextLink } from '@/components/ui';
 import {
   addDays,
   categorize,
@@ -14,7 +15,7 @@ import {
   type Kind,
 } from '@/lib/format';
 import { useAddMovements, useDashboard, useMovements } from '@/lib/queries';
-import { categoryColor, color, font, radius, size, space } from '@/lib/theme';
+import { color, font, radius, size, space } from '@/lib/theme';
 
 type Direction = 'egreso' | 'ingreso';
 type When = 'hoy' | 'ayer' | 'otra';
@@ -124,6 +125,23 @@ export default function AddMovement() {
             style={{ flex: 1, fontFamily: font.display, fontSize: 56, color: color.ink, padding: 0 }}
           />
         </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+          {[1000, 2000, 5000, 10000, 20000].map((v) => (
+            <Pressable
+              key={v}
+              onPress={() => setAmountText(String(amount + v))}
+              accessibilityRole="button"
+              accessibilityLabel={`Sumar ${money(v)}`}
+              style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: pressed ? color.track : color.surface })}>
+              <T v="label" style={{ color: color.line, fontFamily: font.bodyBold }}>+{money(v).replace('$ ', '')}</T>
+            </Pressable>
+          ))}
+          {amount > 0 && (
+            <Pressable onPress={() => setAmountText('')} accessibilityRole="button" style={{ paddingVertical: 8, paddingHorizontal: space.md }}>
+              <T v="label">Borrar</T>
+            </Pressable>
+          )}
+        </View>
         {errors.amount ? <T v="small" style={{ color: color.short }}>{errors.amount}</T> : null}
         {overBudget ? (
           <T v="small" style={{ color: color.short }}>
@@ -171,7 +189,7 @@ export default function AddMovement() {
         <T v="small">Se guarda en la planilla como</T>
         <T v="strong">{name || !nameRequired ? description : '—'}</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-          <LineDot c={categoryColor(category, order)} s={10} />
+          <Bullet category={category} order={order} s={22} />
           <T v="label">{category}</T>
         </View>
       </Group>

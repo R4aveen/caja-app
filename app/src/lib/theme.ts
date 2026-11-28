@@ -13,6 +13,11 @@ export const color = {
   line: '#0E5AA7', // azul de línea: acción principal y recorrido
   short: '#C8281C', // te falta plata / sobre el presupuesto
   enough: '#00875A', // te sobra / ingresos
+  panel: '#0E5AA7', // panel de letrero de la pantalla Hoy
+  panelInk: '#FFFFFF',
+  panelSoft: '#C9DBF0', // texto secundario sobre el panel
+  panelTrack: '#3D7BC0', // tramo pendiente de la línea sobre el panel
+  panelShort: '#FFB4A8', // alerta legible sobre azul
 } as const;
 
 // Colores de categoría, en el mismo orden que la tabla de categorías de la planilla.
@@ -37,4 +42,16 @@ export function categoryColor(name: string, order: string[]): string {
   if (name === 'Ingresos') return color.enough;
   const i = order.indexOf(name);
   return lineColors[i >= 0 ? i % lineColors.length : lineColors.length - 1];
+}
+
+/** Letra de la "insignia" de cada categoría, como el número en el círculo de una línea de Metro. */
+export function badgeLabel(name: string): string {
+  const n = name.toLowerCase();
+  if (name === 'Ingresos') return '+';
+  if (n.startsWith('otros traspasos')) return 'OT';
+  if (n.startsWith('otros pagos')) return 'O';
+  if (n.startsWith('traspasos a ')) return name.slice(12, 13).toUpperCase();
+  if (n.startsWith('mercado pago')) return 'MP';
+  if (n.startsWith('comision')) return '$';
+  return name.slice(0, 1).toUpperCase();
 }

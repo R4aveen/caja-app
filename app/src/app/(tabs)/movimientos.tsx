@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { RefreshControl, View } from 'react-native';
+import { MonthSwitcher } from '@/components/metro';
 import { MovementRow } from '@/components/movement-row';
 import { Choice, ErrorState, Field, Group, Loading, Rule, Screen, T } from '@/components/ui';
-import { capitalize, displayName, longDate, money, monthName } from '@/lib/format';
+import { capitalize, displayName, longDate, money } from '@/lib/format';
 import { useDashboard, useMovements } from '@/lib/queries';
 import { color, font, space } from '@/lib/theme';
 
@@ -37,13 +38,7 @@ export default function Movements() {
     <Screen refresh={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={color.line} />}>
       <T v="title">Movimientos</T>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
-        <Choice
-          options={[...months].reverse().map((m) => ({ value: m, label: monthName(m) }))}
-          value={current ?? ''}
-          onChange={setMonth}
-        />
-      </ScrollView>
+      <MonthSwitcher months={months} value={current} onChange={setMonth} />
 
       <View style={{ gap: space.md }}>
         <Field label="Buscar" placeholder="Comercio, persona o categoría" value={search} onChangeText={setSearch} autoCorrect={false} />

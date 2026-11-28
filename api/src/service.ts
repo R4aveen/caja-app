@@ -109,6 +109,26 @@ function monthStats(movements: Movement[], month: string, settings: Settings, ca
   };
 }
 
+/** Fecha de hoy en Chile (el servidor de Vercel corre en UTC). */
+export function todayInChile(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(now);
+}
+
+function lastDays(movements: Movement[], today: string, n: number) {
+  const out: { date: string; spent: number; purchases: number }[] = [];
+  const base = Date.parse(`${today}T12:00:00Z`);
+  for (let i = n - 1; i >= 0; i--) {
+    const date = new Date(base - i * 86_400_000).toISOString().slice(0, 10);
+    const day = movements.filter((m) => m.date === date && m.egreso);
+    out.push({
+      date,
+      spent: day.reduce((s, m) => s + (m.egreso ?? 0), 0),
+      purchases: day.filter((m) => !m.description.startsWith('Traspaso')).reduce((s, m) => s + (m.egreso ?? 0), 0),
+    });
+  }
+  return out;
+}
+
 export async function getDashboard(month?: string) {
   const [rows, names, patterns, settingsRaw, budget, cycles, projInputs, projection] = await batchGet([
     CAJA.rows,
@@ -181,6 +201,8 @@ export async function getDashboard(month?: string) {
     }),
     month: selected ? monthStats(movements, selected, settings, categoryOrder) : null,
     recent: movements.slice(-8).reverse(),
+    today: todayInChile(),
+    week: lastDays(movements, todayInChile(), 7),
     rules,
     categories: categoryOrder,
   };

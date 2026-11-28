@@ -66,6 +66,8 @@ export interface Dashboard {
     categories: { name: string; total: number; count: number; share: number }[];
   } | null;
   recent: Movement[];
+  today: string;
+  week: { date: string; spent: number; purchases: number }[];
   rules: { name: string; pattern: string }[];
   categories: string[];
 }
