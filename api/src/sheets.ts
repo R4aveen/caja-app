@@ -63,6 +63,12 @@ export async function updateValues(range: string, values: Cell[][]) {
   });
 }
 
+/** Escribe varios rangos sueltos en una sola llamada (RAW). */
+export async function batchUpdateValues(data: { range: string; values: Cell[][] }[]) {
+  if (process.env.CAJA_DEMO_FIXTURE) return { demo: true, data };
+  return call('/values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'RAW', data }) });
+}
+
 export async function batchUpdate(requests: unknown[]) {
   if (process.env.CAJA_DEMO_FIXTURE) return { demo: true };
   return call(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests }) });

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../src/sheets.js';
-import { addMovements, getDashboard, importCartola, listMovements, updateSettings } from '../src/service.js';
+import { addMovements, getDashboard, importStatement, listMovements, pairTransfers, saveFixed, updateSettings } from '../src/service.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -41,9 +41,11 @@ async function route(request: Request): Promise<Response> {
   };
 
   if (path === '/dashboard' && method === 'GET') return json(await getDashboard(month));
-  if (path === '/movements' && method === 'GET') return json(await listMovements(month));
+  if (path === '/movements' && method === 'GET') return json(await listMovements(month, url.searchParams.get('account') ?? undefined));
   if (path === '/movements' && method === 'POST') return json(await addMovements(await body()), 201);
-  if (path === '/import' && method === 'POST') return json(await importCartola(await body()));
+  if (path === '/import' && method === 'POST') return json(await importStatement(await body()));
+  if (path === '/pair' && method === 'POST') return json(await pairTransfers());
+  if (path === '/fixed' && method === 'PUT') return json(await saveFixed(await body()));
   if (path === '/settings' && method === 'PUT') return json(await updateSettings(await body()));
   return json({ error: `No existe ${method} ${path}` }, 404);
 }

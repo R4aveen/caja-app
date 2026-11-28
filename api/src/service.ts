@@ -1,4 +1,4 @@
-import { parseCartola, splitNew } from './cartola.js';
+import { splitNew } from './cartola.js';
 import {
   KIND_DIRECTION,
   buildDescription,
@@ -9,8 +9,10 @@ import {
   type Kind,
   type Rule,
 } from './format.js';
-import { CAJA, SETTINGS, STATS } from './layout.js';
-import { HttpError, batchGet, batchUpdate, sheetIdOf, updateValues, type Cell } from './sheets.js';
+import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, SETTINGS, STATS } from './layout.js';
+import { findPairs } from './pairing.js';
+import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
+import { parseStatement } from './statement.js';
 
 export interface Movement {
   row: number;
@@ -18,6 +20,9 @@ export interface Movement {
   description: string;
   ingreso: number | null;
   egreso: number | null;
+  account: string;
+  /** Monto de un traspaso entre tus cuentas: positivo si entró a esta cuenta, negativo si salió. */
+  internal: number | null;
   category: string;
 }
 
@@ -38,6 +43,7 @@ function toMovements(raw: Cell[][], rules: Rule[]): Movement[] {
     if (serial === null) return;
     const ingreso = num(r[2] ?? null) || null;
     const egreso = num(r[3] ?? null) || null;
+    const internal = num(r[5] ?? null) || null;
     const description = str(r[1] ?? null);
     out.push({
       row: CAJA.firstRow + i,
@@ -45,7 +51,9 @@ function toMovements(raw: Cell[][], rules: Rule[]): Movement[] {
       description,
       ingreso,
       egreso,
-      category: categorize(description, ingreso !== null && egreso === null, rules),
+      account: str(r[4] ?? null) || DEFAULT_ACCOUNT,
+      internal,
+      category: internal ? INTERNAL_CATEGORY : categorize(description, ingreso !== null && egreso === null, rules),
     });
   });
   return out;
@@ -67,10 +75,16 @@ async function loadCore() {
   return { movements: toMovements(rows, rules), rules, settings: settingsFrom(settings) };
 }
 
-export async function listMovements(month?: string) {
+const accountsOf = (movements: Movement[]) => [...new Set([...ACCOUNTS, ...movements.map((m) => m.account)])];
+
+export async function listMovements(month?: string, account?: string) {
   const { movements, rules } = await loadCore();
-  const filtered = month ? movements.filter((m) => m.date.startsWith(month)) : movements;
-  return { movements: filtered.slice().reverse(), categories: [...rules.map((r) => r.name), 'Otros pagos'] };
+  const filtered = movements.filter((m) => (!month || m.date.startsWith(month)) && (!account || m.account === account));
+  return {
+    movements: filtered.slice().reverse(),
+    categories: [...rules.map((r) => r.name), 'Otros pagos'],
+    accounts: accountsOf(movements),
+  };
 }
 
 function monthStats(movements: Movement[], month: string, settings: Settings, categoryOrder: string[]) {
@@ -94,12 +108,14 @@ function monthStats(movements: Movement[], month: string, settings: Settings, ca
   });
   const ants = egresos.filter((m) => (m.egreso ?? 0) < settings.antThreshold);
   const largest = egresos.reduce<Movement | null>((a, m) => (!a || (m.egreso ?? 0) > (a.egreso ?? 0) ? m : a), null);
+  const moved = inMonth.filter((m) => (m.internal ?? 0) > 0).reduce((s, m) => s + (m.internal ?? 0), 0);
   return {
     month,
     ingresos: totalIn,
     egresos: totalOut,
     saldo: totalIn - totalOut,
     count: inMonth.length,
+    betweenAccounts: moved,
     ants: { count: ants.length, total: ants.reduce((s, m) => s + (m.egreso ?? 0), 0) },
     largest,
     daily,
@@ -129,8 +145,24 @@ function lastDays(movements: Movement[], today: string, n: number) {
   return out;
 }
 
+function fixedFrom(rows: Cell[][]) {
+  return rows
+    .map((r, i) => ({
+      row: 8 + i,
+      name: str(r[0] ?? null),
+      amount: num(r[1] ?? null) ?? 0,
+      day: num(r[2] ?? null) ?? 1,
+      match: str(r[3] ?? null),
+      active: r[4] === true || str(r[4] ?? null).toUpperCase() === 'TRUE',
+      nextDate: num(r[5] ?? null) !== null ? serialToIso(num(r[5] ?? null)!) : null,
+      paid: r[6] === true || str(r[6] ?? null).toUpperCase() === 'TRUE',
+      pending: num(r[7] ?? null) ?? 0,
+    }))
+    .filter((f) => f.name);
+}
+
 export async function getDashboard(month?: string) {
-  const [rows, names, patterns, settingsRaw, budget, cycles, projInputs, projection] = await batchGet([
+  const [rows, names, patterns, settingsRaw, budget, cycles, projInputs, projection, fixedTotals, fixedRows] = await batchGet([
     CAJA.rows,
     STATS.categoryNames,
     STATS.categoryRules,
@@ -139,6 +171,8 @@ export async function getDashboard(month?: string) {
     STATS.cycles,
     STATS.projectionInputs,
     STATS.projection,
+    FIXED.totals,
+    FIXED.rows,
   ]);
   const rules = rulesFrom(names, patterns);
   const settings = settingsFrom(settingsRaw);
@@ -147,12 +181,18 @@ export async function getDashboard(month?: string) {
   const months = [...new Set(movements.map((m) => m.date.slice(0, 7)))].sort();
   const selected = month && months.includes(month) ? month : months[months.length - 1];
   const categoryOrder = [...rules.map((r) => r.name), 'Otros pagos'];
+  const balance = (list: Movement[]) => list.reduce((s, m) => s + (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0), 0);
+  const saldo = balance(movements);
+  const today = todayInChile();
 
-  const saldo = movements.reduce((s, m) => s + (m.ingreso ?? 0) - (m.egreso ?? 0), 0);
   return {
     updatedAt: new Date().toISOString(),
     lastMovement: movements.at(-1)?.date ?? null,
     saldo,
+    accounts: accountsOf(movements).map((name) => {
+      const list = movements.filter((m) => m.account === name);
+      return { name, saldo: balance(list), count: list.length };
+    }),
     settings,
     budget: {
       nextPayday: num(b[0]) !== null ? serialToIso(num(b[0])!) : null,
@@ -165,6 +205,12 @@ export async function getDashboard(month?: string) {
       perWeek: num(b[7]) ?? 0,
       normalPerDay: num(b[8]) ?? 0,
       margin: num(b[9]) ?? 0,
+      fixedPending: num(b[10]) ?? 0,
+    },
+    fixed: {
+      monthly: num(fixedTotals[0]?.[0] ?? null) ?? 0,
+      pending: num(fixedTotals[1]?.[0] ?? null) ?? 0,
+      items: fixedFrom(fixedRows),
     },
     cycles: cycles
       .filter((c) => num(c[1] ?? null) !== null)
@@ -201,19 +247,29 @@ export async function getDashboard(month?: string) {
     }),
     month: selected ? monthStats(movements, selected, settings, categoryOrder) : null,
     recent: movements.slice(-8).reverse(),
-    today: todayInChile(),
-    week: lastDays(movements, todayInChile(), 7),
+    today,
+    week: lastDays(movements, today, 7),
     rules,
     categories: categoryOrder,
   };
 }
 
+// ---------- escribir ----------
+
 export interface NewMovement {
   date: string;
-  kind: Kind;
+  kind: Kind | 'interno';
   name: string;
   amount: number;
+  account?: string;
+  toAccount?: string;
 }
+
+const validAccount = (a: unknown, where: string) => {
+  const v = String(a ?? DEFAULT_ACCOUNT).trim();
+  if (!v || v.length > 40) throw new HttpError(400, `${where}: la cuenta no es válida.`);
+  return v;
+};
 
 function validate(items: unknown): NewMovement[] {
   if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'Manda al menos un movimiento en "items".');
@@ -222,17 +278,23 @@ function validate(items: unknown): NewMovement[] {
     const m = it as Partial<NewMovement>;
     const where = `Movimiento ${i + 1}`;
     if (!isIsoDate(m.date)) throw new HttpError(400, `${where}: la fecha debe venir como AAAA-MM-DD.`);
-    if (!m.kind || !(m.kind in KIND_DIRECTION)) throw new HttpError(400, `${where}: tipo de movimiento desconocido.`);
+    if (!m.kind || !(m.kind in KIND_DIRECTION || m.kind === 'interno')) throw new HttpError(400, `${where}: tipo de movimiento desconocido.`);
     const amount = Math.round(Number(m.amount));
     if (!Number.isFinite(amount) || amount <= 0) throw new HttpError(400, `${where}: el monto debe ser mayor a cero.`);
     const name = String(m.name ?? '').trim();
-    if (!name && m.kind !== 'sueldo') throw new HttpError(400, `${where}: falta el comercio o la persona.`);
+    if (!name && m.kind !== 'sueldo' && m.kind !== 'interno') throw new HttpError(400, `${where}: falta el comercio o la persona.`);
     if (name.length > 80) throw new HttpError(400, `${where}: la descripción es muy larga (máximo 80 caracteres).`);
-    return { date: m.date, kind: m.kind, name, amount };
+    const account = validAccount(m.account, where);
+    let toAccount: string | undefined;
+    if (m.kind === 'interno') {
+      toAccount = validAccount(m.toAccount, where);
+      if (toAccount === account) throw new HttpError(400, `${where}: elige dos cuentas distintas.`);
+    }
+    return { date: m.date, kind: m.kind, name, amount, account, toAccount };
   });
 }
 
-type RowValues = [number, string, number | '', number | ''];
+type RowValues = [number, string, number | '', number | '', string, number | ''];
 
 /** Escribe filas al final de la tabla y luego ordena por fecha (ingresos primero dentro del día). */
 async function appendRows(values: RowValues[]) {
@@ -243,13 +305,13 @@ async function appendRows(values: RowValues[]) {
   });
   const start = last + 1;
   const end = start + values.length - 1;
-  await updateValues(`'Caja'!A${start}:D${end}`, values);
+  await updateValues(`'Caja'!A${start}:F${end}`, values);
   const sheetId = await sheetIdOf(CAJA.title);
   const sortEnd = Math.max(end, CAJA.lastFormattedRow);
   const requests: unknown[] = [
     {
       sortRange: {
-        range: { sheetId, startRowIndex: CAJA.firstRow - 1, endRowIndex: sortEnd, startColumnIndex: 0, endColumnIndex: 4 },
+        range: { sheetId, startRowIndex: CAJA.firstRow - 1, endRowIndex: sortEnd, startColumnIndex: 0, endColumnIndex: CAJA.dataColumns },
         sortSpecs: [
           { dimensionIndex: 0, sortOrder: 'ASCENDING' },
           { dimensionIndex: 2, sortOrder: 'DESCENDING' },
@@ -258,11 +320,10 @@ async function appendRows(values: RowValues[]) {
     },
   ];
   if (end > CAJA.lastFormattedRow) {
-    // copia el formato de la última fila con formato a las filas nuevas
     requests.push({
       copyPaste: {
-        source: { sheetId, startRowIndex: CAJA.lastFormattedRow - 1, endRowIndex: CAJA.lastFormattedRow, startColumnIndex: 0, endColumnIndex: 5 },
-        destination: { sheetId, startRowIndex: CAJA.lastFormattedRow, endRowIndex: end, startColumnIndex: 0, endColumnIndex: 5 },
+        source: { sheetId, startRowIndex: CAJA.lastFormattedRow - 1, endRowIndex: CAJA.lastFormattedRow, startColumnIndex: 0, endColumnIndex: CAJA.formatColumns },
+        destination: { sheetId, startRowIndex: CAJA.lastFormattedRow, endRowIndex: end, startColumnIndex: 0, endColumnIndex: CAJA.formatColumns },
         pasteType: 'PASTE_FORMAT',
       },
     });
@@ -271,43 +332,106 @@ async function appendRows(values: RowValues[]) {
   return { added: values.length };
 }
 
-export async function addMovements(body: unknown) {
-  const items = validate((body as { items?: unknown })?.items);
-  const rows: RowValues[] = items.map((m) => {
-    const income = KIND_DIRECTION[m.kind] === 'ingreso';
-    return [isoToSerial(m.date), buildDescription(m.kind, m.name), income ? m.amount : '', income ? '' : m.amount];
-  });
-  const result = await appendRows(rows);
-  return { ...result, items: rows.map((r) => ({ date: serialToIso(r[0]), description: r[1], ingreso: r[2] || null, egreso: r[3] || null })) };
+/** Busca traspasos entre tus cuentas que calcen por fecha y monto, y los pasa a la columna "Entre mis cuentas". */
+export async function pairTransfers() {
+  const { movements } = await loadCore();
+  const pairs = findPairs(movements.map((m) => ({ ...m, serial: isoToSerial(m.date) })));
+  if (!pairs.length) return { paired: 0, pairs: [] };
+  const data = pairs.flatMap((p) => [
+    { range: `'Caja'!C${p.out.row}:F${p.out.row}`, values: [['', '', p.out.account, -p.amount]] as Cell[][] },
+    { range: `'Caja'!C${p.in.row}:F${p.in.row}`, values: [['', '', p.in.account, p.amount]] as Cell[][] },
+  ]);
+  await batchUpdateValues(data);
+  return {
+    paired: pairs.length,
+    pairs: pairs.map((p) => ({ date: serialToIso(p.out.serial), amount: p.amount, from: p.out.account, to: p.in.account })),
+  };
 }
 
-export async function importCartola(body: unknown) {
-  const { fileBase64, commit } = (body ?? {}) as { fileBase64?: string; commit?: boolean };
+export async function addMovements(body: unknown) {
+  const items = validate((body as { items?: unknown })?.items);
+  const rows: RowValues[] = items.flatMap((m): RowValues[] => {
+    const serial = isoToSerial(m.date);
+    if (m.kind === 'interno') {
+      // un traspaso entre tus cuentas se anota con sus dos patas ya emparejadas
+      return [
+        [serial, `Traspaso A:${m.toAccount}`, '', '', m.account!, -m.amount],
+        [serial, `Traspaso De:${m.account}`, '', '', m.toAccount!, m.amount],
+      ];
+    }
+    const income = KIND_DIRECTION[m.kind] === 'ingreso';
+    return [[serial, buildDescription(m.kind, m.name), income ? m.amount : '', income ? '' : m.amount, m.account!, '']];
+  });
+  const result = await appendRows(rows);
+  const pairing = await pairTransfers();
+  return {
+    ...result,
+    paired: pairing.paired,
+    items: rows.map((r) => ({ date: serialToIso(r[0]), description: r[1], ingreso: r[2] || null, egreso: r[3] || null, account: r[4] })),
+  };
+}
+
+export async function importStatement(body: unknown) {
+  const { fileBase64, commit, account: rawAccount } = (body ?? {}) as { fileBase64?: string; commit?: boolean; account?: string };
   if (!fileBase64) throw new HttpError(400, 'Falta el archivo (fileBase64).');
+  const account = validAccount(rawAccount, 'Importación');
   const buffer = Buffer.from(fileBase64, 'base64');
   if (buffer.length > 4_000_000) throw new HttpError(413, 'El archivo pesa más de 4 MB.');
   let parsed;
   try {
-    parsed = parseCartola(buffer);
+    parsed = parseStatement(buffer);
   } catch (e) {
     throw new HttpError(422, (e as Error).message);
   }
+  if (parsed.format === 'banco-de-chile' && account !== 'Banco de Chile')
+    throw new HttpError(422, 'Este archivo es una cartola del Banco de Chile. Elige "Banco de Chile" como cuenta.');
+
   const { movements, rules } = await loadCore();
-  const existing = movements.map((m) => ({ serial: isoToSerial(m.date), ingreso: m.ingreso, egreso: m.egreso }));
+  // los duplicados se buscan solo dentro de la misma cuenta; un traspaso interno cuenta con su monto original
+  const existing = movements
+    .filter((m) => m.account === account)
+    .map((m) => ({
+      serial: isoToSerial(m.date),
+      ingreso: m.ingreso ?? ((m.internal ?? 0) > 0 ? m.internal : null),
+      egreso: m.egreso ?? ((m.internal ?? 0) < 0 ? -m.internal! : null),
+    }));
   const { fresh, duplicates } = splitNew(parsed.rows, existing);
-  const preview = fresh.map((r) => ({
-    date: serialToIso(r.serial),
-    description: r.description,
-    ingreso: r.ingreso,
-    egreso: r.egreso,
-    category: categorize(r.description, r.ingreso !== null && r.egreso === null, rules),
-  }));
+
+  // vista previa de qué movimientos calzarían como traspaso con otra de tus cuentas
+  const preview = fresh.map((r, i) => ({ ...r, row: -1 - i, account, internal: null }));
+  const others = movements.filter((m) => m.account !== account && !m.internal).map((m) => ({ ...m, serial: isoToSerial(m.date) }));
+  const willPair = new Set(
+    findPairs([...others, ...preview])
+      .flatMap((p) => [p.out.row, p.in.row])
+      .filter((r) => r < 0),
+  );
+
   let added = 0;
+  let paired = 0;
   if (commit && fresh.length) {
-    const res = await appendRows(fresh.map((r) => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '']));
+    const res = await appendRows(fresh.map((r): RowValues => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '']));
     added = res.added;
+    paired = (await pairTransfers()).paired;
   }
-  return { emittedAt: parsed.emittedAt, total: parsed.rows.length, duplicates: duplicates.length, fresh: preview, added };
+  return {
+    emittedAt: parsed.emittedAt,
+    format: parsed.format,
+    account,
+    total: parsed.rows.length,
+    duplicates: duplicates.length,
+    fresh: preview.map((r) => ({
+      date: serialToIso(r.serial),
+      description: r.description,
+      ingreso: r.ingreso,
+      egreso: r.egreso,
+      account,
+      internal: null,
+      betweenAccounts: willPair.has(r.row),
+      category: willPair.has(r.row) ? INTERNAL_CATEGORY : categorize(r.description, r.ingreso !== null && r.egreso === null, rules),
+    })),
+    added,
+    paired,
+  };
 }
 
 export async function updateSettings(body: unknown) {
@@ -334,4 +458,39 @@ export async function updateSettings(body: unknown) {
   }
   await updateValues(SETTINGS.range, [[next.cushion], [next.cut], [next.antThreshold], [next.postPaydayDays]]);
   return { settings: next };
+}
+
+export interface FixedInput {
+  name: string;
+  amount: number;
+  day: number;
+  match?: string;
+  active?: boolean;
+}
+
+/** Reemplaza la lista completa de gastos fijos (la app manda la lista entera al guardar). */
+export async function saveFixed(body: unknown) {
+  const items = (body as { items?: unknown })?.items;
+  if (!Array.isArray(items)) throw new HttpError(400, 'Manda la lista en "items".');
+  if (items.length > FIXED.maxRows) throw new HttpError(400, `Máximo ${FIXED.maxRows} gastos fijos.`);
+  const rows = items.map((it, i) => {
+    const f = it as Partial<FixedInput>;
+    const where = `Gasto fijo ${i + 1}`;
+    const name = String(f.name ?? '').trim();
+    if (!name || name.length > 60) throw new HttpError(400, `${where}: falta el nombre o es muy largo.`);
+    const amount = Math.round(Number(f.amount));
+    if (!(amount > 0)) throw new HttpError(400, `${where}: el monto debe ser mayor a cero.`);
+    const day = Math.round(Number(f.day));
+    if (!(day >= 1 && day <= 31)) throw new HttpError(400, `${where}: el día de pago va del 1 al 31.`);
+    const match = String(f.match ?? '').trim().slice(0, 40);
+    return [name, amount, day, match, f.active !== false] as Cell[];
+  });
+  const padded = [...rows, ...Array.from({ length: FIXED.maxRows - rows.length }, () => ['', '', '', '', false] as Cell[])];
+  await updateValues(FIXED.inputs, padded);
+  const [totals, fixedRows] = await batchGet([FIXED.totals, FIXED.rows]);
+  return {
+    monthly: num(totals[0]?.[0] ?? null) ?? 0,
+    pending: num(totals[1]?.[0] ?? null) ?? 0,
+    items: fixedFrom(fixedRows),
+  };
 }

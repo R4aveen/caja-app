@@ -5,11 +5,18 @@ export const CAJA = {
   title: 'Caja',
   firstRow: 8, // primera fila de movimientos
   lastFormattedRow: 507, // hasta aquí llega el formato de la tabla
-  rows: "'Caja'!A8:D",
+  // A fecha | B descripción | C ingreso | D egreso | E cuenta | F entre mis cuentas (+ entra, - sale) | G saldo (fórmula)
+  rows: "'Caja'!A8:F",
+  dataColumns: 6, // A..F se escriben y ordenan; G es fórmula
+  formatColumns: 7,
 };
 
+export const ACCOUNTS = ['Banco de Chile', 'BancoEstado', 'Tenpo'] as const;
+export const DEFAULT_ACCOUNT = 'Banco de Chile';
+export const INTERNAL_CATEGORY = 'Entre mis cuentas';
+
 export const STATS = {
-  budget: "'Estadísticas'!G5:G14", // próximo sueldo .. margen diario
+  budget: "'Estadísticas'!G5:G15", // próximo sueldo .. margen diario, gastos fijos pendientes
   cycles: "'Estadísticas'!A30:K35",
   projectionInputs: "'Estadísticas'!B38:B41",
   projection: "'Estadísticas'!A44:G50",
@@ -19,4 +26,12 @@ export const STATS = {
 
 export const SETTINGS = {
   range: "'Resumen'!E12:E15", // colchón, recorte, umbral hormiga, días post sueldo
+};
+
+export const FIXED = {
+  title: 'Gastos fijos',
+  totals: "'Gastos fijos'!B4:B5", // total mensual, pendiente antes del sueldo
+  rows: "'Gastos fijos'!A8:H47", // nombre, monto, día, texto que busca, activo, próximo pago, pagado, pendiente
+  inputs: "'Gastos fijos'!A8:E47",
+  maxRows: 40,
 };
