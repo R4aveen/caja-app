@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { Button, Field, Notice, Screen, Section, T } from '@/components/ui';
-import { api, loadConnection, saveConnection, type Settings } from '@/lib/api';
+import { Button, Field, Notice, Screen, Section, T, TextLink } from '@/components/ui';
+import { router } from 'expo-router';
+import { api, loadConnection, loadName, saveConnection, saveName, type Settings } from '@/lib/api';
 import { money } from '@/lib/format';
 import { useDashboard, useSaveSettings } from '@/lib/queries';
 import { useQueryClient } from '@tanstack/react-query';
@@ -51,7 +52,13 @@ export default function SettingsScreen() {
         <Button label="Guardar y probar conexión" onPress={connect} loading={testing} disabled={!url.trim() || !key.trim()} />
       </Section>
 
+      <Section title="Gastos fijos" action={<TextLink label="Abrir" onPress={() => router.push('/fijos')} />}>
+        <T v="label">Arriendo, planes y suscripciones. Lo que vence antes del próximo sueldo se descuenta de tu diario.</T>
+      </Section>
+
       <Budget />
+
+      <Me />
     </Screen>
   );
 }
@@ -106,6 +113,38 @@ function BudgetForm({ initial }: { initial: Settings }) {
       {save.error ? <Notice tone="short" title="No se guardó" body={save.error.message} /> : null}
       {done && !save.isPending ? <Notice tone="enough" title="Presupuesto guardado" body="La planilla ya recalculó todo." /> : null}
       <Button label="Guardar presupuesto" onPress={submit} loading={save.isPending} disabled={!!errors.cut || !!errors.days} />
+    </Section>
+  );
+}
+
+function Me() {
+  const [name, setName] = useState('');
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    loadName().then(setName);
+  }, []);
+  return (
+    <Section title="Tú">
+      <Field
+        label="¿Cómo te llamo?"
+        placeholder="Tu nombre"
+        value={name}
+        onChangeText={(t) => {
+          setName(t);
+          setDone(false);
+        }}
+        maxLength={30}
+        hint="Solo se guarda en este teléfono, para saludarte en Hoy."
+      />
+      {done ? <Notice tone="enough" title="Listo" /> : null}
+      <Button
+        label="Guardar nombre"
+        kind="quiet"
+        onPress={async () => {
+          await saveName(name);
+          setDone(true);
+        }}
+      />
     </Section>
   );
 }

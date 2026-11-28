@@ -15,7 +15,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { color, font, radius, size, space } from '@/lib/theme';
+import { color, font, radius, readableOn, size, space } from '@/lib/theme';
 
 type Variant = 'body' | 'label' | 'small' | 'strong' | 'title' | 'section' | 'figure' | 'hero';
 
@@ -58,7 +58,7 @@ export function Screen({
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <View style={{ gap: space.md }}>
-      <View style={styles.sectionHead}>
+      <View style={st().sectionHead}>
         <T v="section">{title}</T>
         {action}
       </View>
@@ -68,7 +68,7 @@ export function Section({ title, action, children }: { title: string; action?: R
 }
 
 export function Group({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.group, style]}>{children}</View>;
+  return <View style={[st().group, style]}>{children}</View>;
 }
 
 export function Rule() {
@@ -96,7 +96,7 @@ export function Button({
       disabled={disabled || loading}
       onPress={onPress}
       style={({ pressed }) => [
-        styles.button,
+        st().button,
         primary ? { backgroundColor: color.line } : { backgroundColor: 'transparent', borderColor: color.rule, borderWidth: 1 },
         (disabled || loading) && { opacity: 0.45 },
         pressed && { transform: [{ scale: 0.98 }] },
@@ -130,7 +130,7 @@ export function Field({ label, hint, error, ...input }: TextInputProps & { label
         placeholderTextColor={color.inkFaint}
         {...input}
         accessibilityLabel={label}
-        style={[styles.input, error ? { borderColor: color.short } : null, input.style]}
+        style={[st().input, error ? { borderColor: color.short } : null, input.style]}
       />
       {error ? (
         <T v="small" style={{ color: color.short }}>
@@ -165,8 +165,8 @@ export function Choice<T extends string>({
             onPress={() => onChange(o.value)}
             accessibilityRole="radio"
             accessibilityState={{ selected: on }}
-            style={[styles.chip, on ? { backgroundColor: tint, borderColor: tint } : null]}>
-            <T v="label" style={{ color: on ? '#fff' : color.ink, fontFamily: font.bodyMedium }}>
+            style={[st().chip, on ? { backgroundColor: tint, borderColor: tint } : null]}>
+            <T v="label" style={{ color: on ? readableOn(tint) : color.ink, fontFamily: font.bodyMedium }}>
               {o.label}
             </T>
           </Pressable>
@@ -183,7 +183,7 @@ export function LineDot({ c, s = 12 }: { c: string; s?: number }) {
 export function Notice({ tone, title, body }: { tone: 'short' | 'enough' | 'info'; title: string; body?: string }) {
   const c = tone === 'short' ? color.short : tone === 'enough' ? color.enough : color.line;
   return (
-    <View style={[styles.notice, { borderLeftColor: c }]} accessibilityRole="summary">
+    <View style={[st().notice, { borderLeftColor: c }]} accessibilityRole="summary">
       <T v="strong" style={{ color: c }}>
         {title}
       </T>
@@ -213,7 +213,8 @@ export function ErrorState({ message, onRetry, onSettings }: { message: string; 
   );
 }
 
-const styles = StyleSheet.create({
+// Se arman al dibujar para tomar los colores del modo actual (claro u oscuro).
+const st = () => ({
   sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   group: { backgroundColor: color.surface, borderRadius: radius.sheet, paddingHorizontal: space.lg, paddingVertical: space.xs },
   button: { minHeight: 52, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.xl },
@@ -239,4 +240,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   notice: { borderLeftWidth: 4, paddingLeft: space.md, paddingVertical: space.xs, gap: 2 },
-});
+}) as const;

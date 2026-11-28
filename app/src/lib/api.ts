@@ -8,7 +8,28 @@ export interface Movement {
   description: string;
   ingreso: number | null;
   egreso: number | null;
+  account: string;
+  /** Traspaso entre mis cuentas: + entró a esta cuenta, - salió. */
+  internal: number | null;
   category: string;
+}
+
+export interface FixedExpense {
+  row?: number;
+  name: string;
+  amount: number;
+  day: number;
+  match: string;
+  active: boolean;
+  nextDate?: string | null;
+  paid?: boolean;
+  pending?: number;
+}
+
+export interface FixedSummary {
+  monthly: number;
+  pending: number;
+  items: FixedExpense[];
 }
 
 export interface Settings {
@@ -22,6 +43,8 @@ export interface Dashboard {
   updatedAt: string;
   lastMovement: string | null;
   saldo: number;
+  accounts?: { name: string; saldo: number; count: number }[];
+  fixed?: FixedSummary;
   settings: Settings;
   budget: {
     nextPayday: string | null;
@@ -34,6 +57,7 @@ export interface Dashboard {
     perWeek: number;
     normalPerDay: number;
     margin: number;
+    fixedPending?: number;
   };
   cycles: {
     start: string;
@@ -60,6 +84,7 @@ export interface Dashboard {
     egresos: number;
     saldo: number;
     count: number;
+    betweenAccounts?: number;
     ants: { count: number; total: number };
     largest: Movement | null;
     daily: number[];
@@ -73,23 +98,31 @@ export interface Dashboard {
 }
 
 export interface ImportResult {
-  emittedAt: string;
+  emittedAt: string | null;
+  format?: 'banco-de-chile' | 'generico';
+  account?: string;
   total: number;
   duplicates: number;
-  fresh: (Omit<Movement, 'row'>)[];
+  fresh: (Omit<Movement, 'row'> & { betweenAccounts?: boolean })[];
   added: number;
+  paired?: number;
 }
+
+export const ACCOUNTS = ['Banco de Chile', 'BancoEstado', 'Tenpo'];
 
 export interface NewMovement {
   date: string;
-  kind: Kind;
+  kind: Kind | 'interno';
   name: string;
   amount: number;
+  account?: string;
+  toAccount?: string;
 }
 
 // --- conexión guardada en el teléfono ---
 const KEY_URL = 'caja.apiUrl';
 const KEY_TOKEN = 'caja.apiKey';
+const KEY_NAME = 'caja.name';
 
 export interface Connection {
   url: string;
@@ -109,6 +142,9 @@ export async function loadConnection(): Promise<Connection | null> {
 export async function saveConnection(c: Connection) {
   await Promise.all([store.set(KEY_URL, c.url.trim().replace(/\/+$/, '')), store.set(KEY_TOKEN, c.key.trim())]);
 }
+
+export const loadName = () => store.get(KEY_NAME).then((n) => n ?? '');
+export const saveName = (n: string) => store.set(KEY_NAME, n.trim());
 
 export class ApiError extends Error {
   constructor(
@@ -138,11 +174,14 @@ async function request<T>(path: string, init: RequestInit = {}, conn?: Connectio
 
 export const api = {
   dashboard: (month?: string) => request<Dashboard>(`/dashboard${month ? `?month=${month}` : ''}`),
-  movements: (month?: string) => request<{ movements: Movement[]; categories: string[] }>(`/movements${month ? `?month=${month}` : ''}`),
-  add: (items: NewMovement[]) => request<{ added: number }>('/movements', { method: 'POST', body: JSON.stringify({ items }) }),
-  importPreview: (fileBase64: string) => request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64 }) }),
-  importCommit: (fileBase64: string) =>
-    request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, commit: true }) }),
+  movements: (month?: string) =>
+    request<{ movements: Movement[]; categories: string[]; accounts?: string[] }>(`/movements${month ? `?month=${month}` : ''}`),
+  add: (items: NewMovement[]) => request<{ added: number; paired?: number }>('/movements', { method: 'POST', body: JSON.stringify({ items }) }),
+  importPreview: (fileBase64: string, account: string) =>
+    request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account }) }),
+  importCommit: (fileBase64: string, account: string) =>
+    request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account, commit: true }) }),
+  saveFixed: (items: FixedExpense[]) => request<FixedSummary>('/fixed', { method: 'PUT', body: JSON.stringify({ items }) }),
   settings: (s: Partial<Settings>) => request<{ settings: Settings }>('/settings', { method: 'PUT', body: JSON.stringify(s) }),
   test: (conn: Connection) => request<Dashboard>('/dashboard', {}, conn),
 };

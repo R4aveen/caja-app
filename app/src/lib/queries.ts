@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type NewMovement, type Settings } from './api';
+import { api, type FixedExpense, type NewMovement, type Settings } from './api';
 
 export const useDashboard = (month?: string) =>
   useQuery({ queryKey: ['dashboard', month ?? 'actual'], queryFn: () => api.dashboard(month), staleTime: 60_000 });
@@ -19,10 +19,15 @@ export function useAddMovements() {
 
 export function useImportCommit() {
   const refresh = useRefreshAll();
-  return useMutation({ mutationFn: (b64: string) => api.importCommit(b64), onSuccess: refresh });
+  return useMutation({ mutationFn: (v: { b64: string; account: string }) => api.importCommit(v.b64, v.account), onSuccess: refresh });
 }
 
 export function useSaveSettings() {
   const refresh = useRefreshAll();
   return useMutation({ mutationFn: (s: Partial<Settings>) => api.settings(s), onSuccess: refresh });
+}
+
+export function useSaveFixed() {
+  const refresh = useRefreshAll();
+  return useMutation({ mutationFn: (items: FixedExpense[]) => api.saveFixed(items), onSuccess: refresh });
 }

@@ -14,13 +14,14 @@ import {
   todayIso,
   type Kind,
 } from '@/lib/format';
+import { ACCOUNTS } from '@/lib/api';
 import { useAddMovements, useDashboard, useMovements } from '@/lib/queries';
 import { color, font, radius, size, space } from '@/lib/theme';
 
-type Direction = 'egreso' | 'ingreso';
+type Direction = 'egreso' | 'ingreso' | 'interno';
 type When = 'hoy' | 'ayer' | 'otra';
 
-const KINDS: Record<Direction, { value: Kind; label: string; placeholder: string; field: string }[]> = {
+const KINDS: Record<Exclude<Direction, 'interno'>, { value: Kind; label: string; placeholder: string; field: string }[]> = {
   egreso: [
     { value: 'pago', label: 'Compra o pago', placeholder: 'Jumbo Puente Alto', field: 'Comercio' },
     { value: 'traspaso_a', label: 'Traspaso a alguien', placeholder: 'Luna Barrientos', field: 'Persona' },
@@ -45,12 +46,16 @@ export default function AddMovement() {
   const [when, setWhen] = useState<When>('hoy');
   const [dateText, setDateText] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
+  const [account, setAccount] = useState(ACCOUNTS[0]);
+  const [toAccount, setToAccount] = useState(ACCOUNTS[1]);
 
-  const kindInfo = KINDS[direction].find((k) => k.value === kind) ?? KINDS[direction][0];
+  const internal = direction === 'interno';
+  const kinds = KINDS[internal ? 'egreso' : direction];
+  const kindInfo = kinds.find((k) => k.value === kind) ?? kinds[0];
   const amount = Number(amountText.replace(/\D/g, '')) || 0;
   const date = when === 'hoy' ? todayIso() : when === 'ayer' ? addDays(todayIso(), -1) : parseChileanDate(dateText);
-  const description = previewDescription(kindInfo.value, name);
-  const category = categorize(description, direction === 'ingreso', dash.data?.rules ?? []);
+  const description = internal ? `De ${account} a ${toAccount}` : previewDescription(kindInfo.value, name);
+  const category = internal ? 'Entre mis cuentas' : categorize(description, direction === 'ingreso', dash.data?.rules ?? []);
   const order = dash.data?.categories ?? [];
   const perDay = dash.data?.budget.perDay ?? 0;
 
@@ -67,25 +72,28 @@ export default function AddMovement() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n]) => n);
   })();
 
-  const nameRequired = kindInfo.value !== 'sueldo';
+  const nameRequired = !internal && kindInfo.value !== 'sueldo';
   const errors = {
     amount: amountText && amount <= 0 ? 'Escribe un monto mayor a cero.' : null,
     date: when === 'otra' && dateText && !date ? 'Escribe la fecha como 28/11/2026.' : null,
   };
-  const ready = amount > 0 && !!date && (!nameRequired || name.trim().length > 0);
+  const sameAccount = internal && account === toAccount;
+  const ready = amount > 0 && !!date && (!nameRequired || name.trim().length > 0) && !sameAccount;
 
   const changeDirection = (d: Direction) => {
     setDirection(d);
-    setKind(KINDS[d][0].value);
+    setKind(KINDS[d === 'interno' ? 'egreso' : d][0].value);
     setName('');
   };
 
   const submit = async () => {
     if (!ready || !date) return;
     try {
-      await save.mutateAsync([{ date, kind: kindInfo.value, name, amount }]);
+      await save.mutateAsync([
+        internal ? { date, kind: 'interno', name: '', amount, account, toAccount } : { date, kind: kindInfo.value, name, amount, account },
+      ]);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setSaved(`${money(amount)} en ${description}, ${shortDate(date)}.`);
+      setSaved(internal ? `${money(amount)} de ${account} a ${toAccount}, ${shortDate(date)}.` : `${money(amount)} en ${description}, ${shortDate(date)}.`);
       setAmountText('');
       setName('');
     } catch {
@@ -94,6 +102,7 @@ export default function AddMovement() {
   };
 
   const overBudget = direction === 'egreso' && perDay > 0 && amount > perDay;
+  const fresh = saved && !save.isPending;
 
   return (
     <Screen>
@@ -103,10 +112,11 @@ export default function AddMovement() {
         options={[
           { value: 'egreso', label: 'Gasto' },
           { value: 'ingreso', label: 'Ingreso' },
+          { value: 'interno', label: 'Entre mis cuentas' },
         ]}
         value={direction}
         onChange={changeDirection}
-        tint={direction === 'egreso' ? color.ink : color.enough}
+        tint={direction === 'egreso' ? color.ink : direction === 'ingreso' ? color.enough : color.between}
       />
 
       <View style={{ gap: space.xs }}>
@@ -150,23 +160,45 @@ export default function AddMovement() {
         ) : null}
       </View>
 
-      <View style={{ gap: space.sm }}>
-        <T v="label">Tipo</T>
-        <Choice options={KINDS[direction].map((k) => ({ value: k.value, label: k.label }))} value={kindInfo.value} onChange={setKind} />
-      </View>
-
-      <View style={{ gap: space.sm }}>
-        <Field label={kindInfo.field} placeholder={kindInfo.placeholder} value={name} onChangeText={setName} autoCapitalize="words" autoCorrect={false} maxLength={80} returnKeyType="done" />
-        {suggestions.length > 0 && (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-            {suggestions.map((s) => (
-              <Pressable key={s} onPress={() => setName(s)} style={{ paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.surface }} accessibilityRole="button" accessibilityLabel={`Usar ${s}`}>
-                <T v="small" style={{ color: color.ink, fontSize: size.sm }}>{s}</T>
-              </Pressable>
-            ))}
+      {internal ? (
+        <View style={{ gap: space.md }}>
+          <View style={{ gap: space.sm }}>
+            <T v="label">Sale de</T>
+            <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={account} onChange={setAccount} tint={color.between} />
           </View>
-        )}
-      </View>
+          <View style={{ gap: space.sm }}>
+            <T v="label">Llega a</T>
+            <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={toAccount} onChange={setToAccount} tint={color.between} />
+          </View>
+          {sameAccount ? <T v="small" style={{ color: color.short }}>Elige dos cuentas distintas.</T> : null}
+          <T v="small">Se anotan las dos patas del traspaso y no cuenta como gasto ni ingreso. Si después importas la cartola de la otra cuenta, no se duplica.</T>
+        </View>
+      ) : (
+        <>
+          <View style={{ gap: space.sm }}>
+            <T v="label">Tipo</T>
+            <Choice options={kinds.map((k) => ({ value: k.value, label: k.label }))} value={kindInfo.value} onChange={setKind} />
+          </View>
+
+          <View style={{ gap: space.sm }}>
+            <Field label={kindInfo.field} placeholder={kindInfo.placeholder} value={name} onChangeText={setName} autoCapitalize="words" autoCorrect={false} maxLength={80} returnKeyType="done" />
+            {suggestions.length > 0 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                {suggestions.map((s) => (
+                  <Pressable key={s} onPress={() => setName(s)} style={{ paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.surface }} accessibilityRole="button" accessibilityLabel={`Usar ${s}`}>
+                    <T v="small" style={{ color: color.ink, fontSize: size.sm }}>{s}</T>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+
+          <View style={{ gap: space.sm }}>
+            <T v="label">Cuenta</T>
+            <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={account} onChange={setAccount} tint={color.ink} />
+          </View>
+        </>
+      )}
 
       <View style={{ gap: space.sm }}>
         <T v="label">Fecha</T>
@@ -186,7 +218,7 @@ export default function AddMovement() {
       </View>
 
       <Group style={{ paddingVertical: space.md, gap: space.xs }}>
-        <T v="small">Se guarda en la planilla como</T>
+        <T v="small">{internal ? 'Se guarda como un traspaso entre tus cuentas' : `Se guarda en ${account} como`}</T>
         <T v="strong">{name || !nameRequired ? description : '—'}</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
           <Bullet category={category} order={order} s={22} />
@@ -195,7 +227,7 @@ export default function AddMovement() {
       </Group>
 
       {save.error ? <Notice tone="short" title="No se guardó" body={save.error.message} /> : null}
-      {saved && !save.isPending ? <Notice tone="enough" title="Movimiento guardado" body={saved} /> : null}
+      {fresh ? <Notice tone="enough" title="Movimiento guardado" body={saved} /> : null}
 
       <Button label="Guardar movimiento" onPress={submit} loading={save.isPending} disabled={!ready} />
       <View style={{ alignItems: 'center' }}>

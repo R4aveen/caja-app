@@ -6,13 +6,16 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { color, font } from '@/lib/theme';
+import { useColorScheme, View } from 'react-native';
+import { color, font, setScheme } from '@/lib/theme';
 
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 
 export default function RootLayout() {
+  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  setScheme(scheme);
   const [loaded, error] = useFonts({
     Barlow_400Regular,
     Barlow_500Medium,
@@ -29,21 +32,35 @@ export default function RootLayout() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <StatusBar style="dark" />
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      {/* La key vuelve a montar todo al cambiar de modo, para que cada pantalla tome la paleta nueva. */}
+      <View key={scheme} style={{ flex: 1, backgroundColor: color.concrete }}>
       <Stack screenOptions={{ contentStyle: { backgroundColor: color.concrete } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="fijos"
+          options={{
+            presentation: 'modal',
+            title: 'Gastos fijos',
+            headerTitleStyle: { fontFamily: font.displaySemi, fontSize: 20, color: color.ink },
+            headerTintColor: color.line,
+            headerStyle: { backgroundColor: color.concrete },
+            headerShadowVisible: false,
+          }}
+        />
         <Stack.Screen
           name="importar"
           options={{
             presentation: 'modal',
             title: 'Importar cartola',
-            headerTitleStyle: { fontFamily: font.displaySemi, fontSize: 20 },
+            headerTitleStyle: { fontFamily: font.displaySemi, fontSize: 20, color: color.ink },
             headerTintColor: color.line,
             headerStyle: { backgroundColor: color.concrete },
             headerShadowVisible: false,
           }}
         />
       </Stack>
+      </View>
     </QueryClientProvider>
   );
 }

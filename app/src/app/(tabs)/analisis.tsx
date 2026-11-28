@@ -36,6 +36,9 @@ export default function Analysis() {
             <Stat label="Gastos hormiga" value={`${m.ants.count}, ${money(m.ants.total)}`} hint={`menores a ${money(d.settings.antThreshold)}`} />
             <Stat label="Movimientos" value={String(m.count)} />
           </View>
+          {m.betweenAccounts ? (
+            <T v="label">Además moviste {money(m.betweenAccounts)} entre tus cuentas, que no cuentan como gasto ni ingreso.</T>
+          ) : null}
           {m.largest && (
             <T v="label">
               El gasto más grande fue {inSentence(m.largest.description)}: {money(m.largest.egreso)} el {shortDate(m.largest.date)}.

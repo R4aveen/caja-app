@@ -15,10 +15,11 @@ La app nunca toca Google directamente: le habla a la API con una clave (`x-api-k
 
 | Pantalla | Qué hace |
 |---|---|
-| Hoy | Cuánto puedes gastar al día, la línea del ciclo de sueldo, saldo, ritmo normal y últimos movimientos |
+| Hoy | Lo que te queda para hoy, la línea del sueldo, saldo por cuenta, gastos fijos que vienen, la semana y los últimos movimientos |
 | Movimientos | Lista por mes, con búsqueda y filtro de gastos o ingresos |
 | Agregar | Formulario con monto, tipo, comercio o persona y fecha; muestra cómo quedará en la planilla y su categoría |
-| Importar cartola | Lees el .xls del banco, ves qué movimientos faltan y los agregas en un toque |
+| Importar cartola | Eliges la cuenta (Banco de Chile, BancoEstado, Tenpo), ves qué falta y lo agregas; los traspasos entre tus cuentas se emparejan solos |
+| Gastos fijos | Arriendo, planes y suscripciones; lo pendiente antes del sueldo se descuenta de tu diario y se marca pagado solo |
 | Análisis | Mes a mes, gasto por categoría, compras por día contra tu máximo, ciclos de sueldo y proyección a 6 ciclos |
 | Ajustes | Conexión con la API y los supuestos del presupuesto (colchón, recorte, gasto hormiga, días post sueldo) |
 
@@ -97,13 +98,24 @@ Todos piden el header `x-api-key`, salvo `/api/health`.
 |---|---|
 | `GET /api/dashboard?month=AAAA-MM` | Presupuesto, ciclos, proyección, mes elegido con categorías y compras por día, últimos movimientos |
 | `GET /api/movements?month=AAAA-MM` | Movimientos del mes, del más nuevo al más viejo |
-| `POST /api/movements` | `{ items: [{ date, kind, name, amount }] }`; `kind`: `pago`, `traspaso_a`, `traspaso_de`, `sueldo`, `otro_ingreso`, `otro_egreso` |
-| `POST /api/import` | `{ fileBase64, commit? }`; sin `commit` solo muestra qué agregaría |
+| `POST /api/movements` | `{ items: [{ date, kind, name, amount }] }`; `kind`: `pago`, `traspaso_a`, `traspaso_de`, `sueldo`, `otro_ingreso`, `otro_egreso` o `interno` (con `account` y `toAccount`) |
+| `POST /api/import` | `{ fileBase64, account, commit? }`; sin `commit` solo muestra qué agregaría y qué se emparejaría |
+| `PUT /api/fixed` | `{ items: [{ name, amount, day, match, active }] }`; reemplaza la lista de Gastos fijos |
+| `POST /api/pair` | Vuelve a buscar traspasos entre tus cuentas para emparejar |
 | `PUT /api/settings` | `{ cushion, cut, antThreshold, postPaydayDays }`; escribe en Resumen!E12:E15 |
+
+## Varias cuentas y traspasos entre ellas
+
+La pestaña **Caja** tiene una columna **Cuenta** y otra **Entre mis cuentas**. Cuando importas la cartola de BancoEstado o Tenpo:
+
+- Los duplicados se buscan solo dentro de la misma cuenta.
+- Un abono que calza con un cargo de otra de tus cuentas (mismo monto, mismo día o el siguiente) se empareja: los dos montos pasan a **Entre mis cuentas** y no cuentan como gasto ni ingreso. El saldo total queda bien porque las dos patas se anulan.
+- Un traspaso a otra persona ("Traspaso A:Luna Barrientos") nunca se empareja. Tus nombres se configuran con la variable `OWN_NAMES` en Vercel (por defecto `bastian rojas`).
+- Para BancoEstado y Tenpo se usa un lector genérico (xls, xlsx o csv con columnas Fecha, Descripción/Detalle y Cargos/Abonos o Monto). Si alguna cartola no se reconoce, la app dice qué columnas faltan.
 
 ## Cómo escribe en la planilla
 
-- Agrega las filas al final de **Caja** (columnas A a D) y después ordena por fecha, con los ingresos primero dentro del mismo día. La columna SALDO es una fórmula y se recalcula sola.
+- Agrega las filas al final de **Caja** (columnas A a F) y después ordena por fecha, con los ingresos primero dentro del mismo día. La columna SALDO es una fórmula y se recalcula sola.
 - Las descripciones quedan como las tuyas: `Pago:jumbo Puente Alto`, `Traspaso A:Luna Barrientos`.
 - Al importar, compara fecha y monto contando repeticiones: si hubo dos pagos iguales el mismo día y en la planilla hay uno, agrega solo el que falta.
 - Las categorías salen de las reglas de **Estadísticas!I55:I62**. Si cambias una regla allá, la app la usa de inmediato.
@@ -117,4 +129,4 @@ Todos piden el header `x-api-key`, salvo `/api/health`.
 
 ## Diseño
 
-La idea visual es **la línea del sueldo**: cada ciclo de sueldo se dibuja como una línea de Metro, con los días como estaciones y hoy como la estación actual. Las categorías usan colores de líneas, y el rojo y el verde quedan solo para "te falta" y "te sobra". La tipografía es Barlow Condensed para cifras y títulos (de letrero) y Barlow para el texto. Los detalles están en `app/src/lib/theme.ts`.
+Sigue el modo claro u oscuro del teléfono. La idea visual es **la línea del sueldo**: cada ciclo de sueldo se dibuja como una línea de Metro, con los días como estaciones y hoy como la estación actual. Las categorías usan colores de líneas, y el rojo y el verde quedan solo para "te falta" y "te sobra". La tipografía es Barlow Condensed para cifras y títulos (de letrero) y Barlow para el texto. Los detalles están en `app/src/lib/theme.ts`.
