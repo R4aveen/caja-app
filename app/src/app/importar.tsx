@@ -191,6 +191,14 @@ function Checks({ r, pending }: { r: ImportResult; pending?: boolean }) {
           body={`Es la cartola más antigua que hay de ${r.account}, así que su saldo anterior ${pending ? 'queda' : 'quedó'} como punto de partida. No cuenta como ingreso del mes.`}
         />
       ) : null}
+      {r.gaps?.map((g) => (
+        <Notice
+          key={g.before}
+          tone="info"
+          title={`Falta la cartola del ${shortDate(g.after)} al ${shortDate(g.before)}`}
+          body={`El saldo con que termina una no es con el que empieza la siguiente: en ese tramo se movieron ${money(g.amount)}. ${pending ? 'Se agrega' : 'Se agregó'} un ajuste por ese monto para que el saldo calce con el banco; si importas esa cartola, el ajuste se borra solo.`}
+        />
+      ))}
       {r.check ? (
         r.check.ok ? (
           <Notice tone="enough" title="Cuadra con el banco" body={`Al ${to}, ${r.account} ${pending ? 'queda' : 'quedó'} en ${money(r.check.bank)}, igual que en la cartola.`} />

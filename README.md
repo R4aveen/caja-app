@@ -156,6 +156,7 @@ Para abrir los PDF agrega en Vercel `CARTOLA_PDF_PASSWORD` con los 4 últimos d�
 - un Excel o CSV (sin identificador) se cruza por cuenta, fecha y monto con todo lo que ya está, también con lo que vino de un PDF;
 - un aviso que llega después de la cartola reconoce su línea y no la vuelve a agregar;
 - los ajustes de "cuadrar con el banco" y el saldo inicial nunca se toman como movimientos;
+- si falta una cartola (el banco no la mandó o no se importó), la pestaña **Cartolas** lo nota: el saldo final de una no es el inicial de la siguiente. Se agrega un ajuste exacto por ese tramo ("Ajuste: falta la cartola del … al …", en Entre mis cuentas) y desaparece solo cuando importas la que faltaba;
 - `api/test/simulation.test.ts` prueba todo esto contra una planilla simulada (y con tus PDF reales si defines `CARTOLA_PDF_BE`, `CARTOLA_PDF_CHILE` y `CARTOLA_PDF_PASSWORD`).
 
 **Telegram.** Por cada movimiento nuevo te llega un mensaje con lo que llevas del día y lo que te queda. A las 8 llega el resumen: el diario de hoy, lo de ayer, gastos fijos de los próximos 3 días y provisorios que no aparecen en la cartola hace más de 5 días. Comandos del bot: `/hoy`, `/gasto 4500 almuerzo` (agrega `bancoestado` o `tenpo` al final si no fue con el Chile), `/pendientes`, `/puedo 45000` (si te alcanza y cómo queda tu diario), `/deben` y `/suscripciones`. El resumen de la mañana también avisa alzas de suscripciones, cobros que vienen sin estar en gastos fijos y posibles cobros dobles; el día de pago resume el ciclo anterior.

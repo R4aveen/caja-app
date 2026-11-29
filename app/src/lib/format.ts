@@ -178,6 +178,7 @@ export function originOf(m: Origin) {
   // ids: gm:/TEF/BE (aviso por correo), be: (línea de cartola), apertura: (saldo inicial),
   // ajuste: (cuadrar con el banco), tag: (marcado como préstamo o compartido, sin otro id)
   if (id.startsWith('ajuste:')) return 'Ajuste para cuadrar con el banco';
+  if (id.startsWith('tramo:')) return 'Ajuste por una cartola que falta';
   if (id.startsWith('apertura:')) return 'Saldo inicial de la primera cartola';
   if (id.startsWith('be:')) return 'De la cartola';
   if (id && !id.startsWith('tag:')) return 'Con aviso por correo del banco';

@@ -8,7 +8,8 @@ import {
   type Kind,
   type Rule,
 } from './format.js';
-import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATEMENT_REF, STATS, STATUS, TAGS } from './layout.js';
+import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATEMENT_REF, STATEMENTS, STATS, STATUS, TAGS } from './layout.js';
+import { GAP_PREFIX, gapsOf, planGaps, recordsFrom, type StatementRecord } from './chain.js';
 import { TAG_KINDS, analyzePeople, effectiveOf, tagsFrom, type PeopleAnalysis, type Tag, type TagKind } from './people.js';
 import { OWN_UNTRACKED, findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, ensureRows, sheetInfo, updateValues, type Cell } from './sheets.js';
@@ -90,11 +91,22 @@ function withTags(movements: Movement[], tags: Map<string, Tag>) {
 }
 
 export async function loadCore() {
-  const [rows, names, patterns, settings, tagRows] = await batchGet([CAJA.rows, STATS.categoryNames, STATS.categoryRules, SETTINGS.range, TAGS.range]);
+  const [rows, names, patterns, settings, tagRows, statementRows] = await batchGet([
+    CAJA.rows,
+    STATS.categoryNames,
+    STATS.categoryRules,
+    SETTINGS.range,
+    TAGS.range,
+    STATEMENTS.range,
+  ]);
   const rules = rulesFrom(names, patterns);
   const tags = tagsFrom(tagRows);
-  return { movements: withTags(toMovements(rows, rules), tags), rules, settings: settingsFrom(settings), tags };
+  const statements = recordsFrom(statementRows);
+  return { movements: withTags(toMovements(rows, rules), tags), rules, settings: settingsFrom(settings), tags, statements };
 }
+
+/** Ajustes que la API pone sola o que anotas tú: no son movimientos del banco ni gasto ni ingreso. */
+export const isAdjustment = (m: Movement) => !!m.externalId && (m.externalId.startsWith(ADJUST_PREFIX) || m.externalId.startsWith(GAP_PREFIX));
 
 const accountsOf = (movements: Movement[]) => [...new Set([...ACCOUNTS, ...movements.map((m) => m.account)])];
 
@@ -135,7 +147,7 @@ function monthStats(movements: Movement[], month: string, settings: Settings, ca
   const ants = egresos.filter((m) => out(m) < settings.antThreshold);
   const largest = egresos.reduce<Movement | null>((a, m) => (!a || out(m) > out(a) ? m : a), null);
   const moved = inMonth
-    .filter((m) => (m.internal ?? 0) > 0 && !m.externalId?.startsWith(ADJUST_PREFIX))
+    .filter((m) => (m.internal ?? 0) > 0 && !isAdjustment(m))
     .reduce((s, m) => s + (m.internal ?? 0), 0);
   return {
     month,
@@ -426,9 +438,14 @@ export async function rebuildAccount(body: unknown) {
   const { account: raw, confirm } = (body ?? {}) as { account?: string; confirm?: boolean };
   const account = validAccount(raw, 'Rehacer');
   if (confirm !== true) throw new HttpError(400, 'Esto borra filas de la planilla: manda confirm: true.');
-  const { movements } = await loadCore();
+  const { movements, statements } = await loadCore();
+  // las cartolas de la cuenta se vuelven a registrar al reimportarlas
+  const records = statements.filter((r) => r.account === account);
+  if (records.length) await batchUpdateValues(records.map((r) => ({ range: `'Cartolas'!A${r.row}:G${r.row}`, values: [['', '', '', '', '', '', '']] as Cell[][] })));
   const fromStatement = (m: Movement) =>
-    m.account === account && m.status === 'confirmed' && (!m.externalId || STATEMENT_REF.test(m.externalId) || m.externalId.startsWith('apertura:'));
+    m.account === account &&
+    m.status === 'confirmed' &&
+    (!m.externalId || STATEMENT_REF.test(m.externalId) || m.externalId.startsWith('apertura:') || m.externalId.startsWith(GAP_PREFIX));
   const ownTransfer = /^traspaso (a|de):/i;
   let reverted = 0;
   const kept: RowValues[] = [];
@@ -540,6 +557,38 @@ export async function setTag(body: unknown) {
   return { row: m.row, id, kind: kind ?? null };
 }
 
+/** Guarda la cartola en la pestaña Cartolas y pone al día los ajustes por tramos que faltan. */
+async function saveStatementRecord(record: StatementRecord, statements: StatementRecord[], format: string) {
+  const same = statements.find((r) => r.account === record.account && r.from === record.from && r.to === record.to);
+  const row = same?.row ?? Math.max(STATEMENTS.firstRow - 1, ...statements.map((r) => r.row)) + 1;
+  await updateValues(`'Cartolas'!A${row}:G${row}`, [[record.account, record.from, record.to, record.opening, record.closing, format, todayInChile()]]);
+  await applyGaps(record.account);
+}
+
+/** Agrega, cambia o borra los ajustes de tramo de una cuenta según la cadena de cartolas. */
+export async function applyGaps(account?: string) {
+  const { movements, statements } = await loadCore();
+  const changes = planGaps(movements, statements, account);
+  if (!changes.length) return { changed: 0 };
+  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(2, 4)}`;
+  const label = (g: { after: string; before: string }) => `Ajuste: falta la cartola del ${dm(g.after)} al ${dm(g.before)}`;
+  const updates = changes.flatMap((c) =>
+    c.kind === 'update'
+      ? [{ range: `'Caja'!A${c.row}:B${c.row}`, values: [[isoToSerial(c.gap.before), label(c.gap)]] as Cell[][] }, { range: `'Caja'!F${c.row}`, values: [[c.gap.amount]] as Cell[][] }]
+      : c.kind === 'remove'
+        ? [{ range: `'Caja'!A${c.row}:H${c.row}`, values: [['', '', '', '', '', '', '', '']] as Cell[][] }]
+        : [],
+  );
+  if (updates.length) await batchUpdateValues(updates);
+  const adds: RowValues[] = changes.flatMap((c) =>
+    c.kind === 'add' ? [[isoToSerial(c.gap.before), label(c.gap), '', '', c.gap.account, c.gap.amount, STATUS.confirmed, c.gap.id] as RowValues] : [],
+  );
+  const last = movements.length ? Math.max(...movements.map((m) => m.row)) : CAJA.firstRow - 1;
+  if (adds.length) await appendRows(adds, last);
+  else await sortCaja();
+  return { changed: changes.length };
+}
+
 /** Recalcula los ajustes de "cuadrar con el banco" después de un cambio. */
 export async function applyAdjustments(covered: Record<string, string> = {}) {
   const { movements } = await loadCore();
@@ -631,7 +680,7 @@ export async function importStatement(body: unknown) {
   const account = parsed.account ?? validAccount(rawAccount, 'Importación');
   const accountDetected = !!parsed.account;
 
-  const { movements, rules } = await loadCore();
+  const { movements, rules, statements } = await loadCore();
   const mine = movements.filter((m) => m.account === account);
   // Las líneas con número de documento (BancoEstado) se reconocen por ese número: dos movimientos
   // del mismo monto el mismo día, uno en cada cartola, ya no se confunden.
@@ -650,7 +699,7 @@ export async function importStatement(body: unknown) {
   // Se cruza dentro de la misma cuenta, con su monto con signo (un traspaso interno cuenta con su monto original).
   // Los ajustes y el saldo inicial nunca son movimientos del banco.
   const candidates = mine
-    .filter((m) => !m.externalId?.startsWith(ADJUST_PREFIX) && !m.externalId?.startsWith('apertura:'))
+    .filter((m) => !isAdjustment(m) && !m.externalId?.startsWith('apertura:'))
     .map((m) => ({
       row: m.row,
       serial: isoToSerial(m.date),
@@ -684,6 +733,16 @@ export async function importStatement(body: unknown) {
   }
 
   // ¿cuadra con el saldo del banco? se calcula como quedaría la cuenta al final del período
+  // la cadena de cartolas con esta incluida: dice qué tramos faltan (y sus ajustes)
+  const thisRecord =
+    parsed.from && parsed.to && parsed.opening !== undefined && parsed.closing !== undefined
+      ? { row: 0, account, from: parsed.from, to: parsed.to, opening: parsed.opening, closing: parsed.closing }
+      : null;
+  const chain = thisRecord
+    ? [...statements.filter((r) => !(r.account === account && r.from === thisRecord.from && r.to === thisRecord.to)), thisRecord]
+    : statements;
+  const gaps = gapsOf(chain).filter((g) => g.account === account);
+
   let check: { bank: number; sheet: number; ok: boolean } | null = null;
   const notInStatement: Movement[] = [];
   if (parsed.to && parsed.closing !== undefined && fromSerial !== null) {
@@ -697,12 +756,13 @@ export async function importStatement(body: unknown) {
       const serial = confirmedSerial.get(m.row) ?? isoToSerial(m.date);
       // el último día lo comparte con la cartola siguiente: sus líneas no cuentan para esta
       const nextStatement = serial === toSerial && STATEMENT_REF.test(m.externalId ?? '') && !refs.has(m.externalId ?? undefined);
-      const adjustment = m.externalId?.startsWith(ADJUST_PREFIX);
+      const adjustment = isAdjustment(m);
       if (serial <= toSerial && !nextStatement && !adjustment) sheet += signed(m);
       if (m.status === 'provisional' && !adjustment && !confirmedSerial.has(m.row) && serial >= fromSerial && serial <= toSerial) notInStatement.push(m);
     }
     for (const r of fresh) if (r.serial <= toSerial) sheet += (r.ingreso ?? 0) - (r.egreso ?? 0);
     if (opening) sheet += opening.amount;
+    for (const g of gaps) if (g.before <= parsed.to) sheet += g.amount;
     check = { bank: parsed.closing, sheet, ok: sheet === parsed.closing };
   }
 
@@ -740,11 +800,14 @@ export async function importStatement(body: unknown) {
     if (rows.length) added = (await appendRows(rows, lastRow)).added - (opening?.action === 'add' ? 1 : 0);
     else if (confirmed.some((c) => c.daysOff > 0) || opening?.action === 'update') await sortCaja();
     if (fresh.length || confirmed.length) paired = (await pairTransfers()).paired;
+    if (thisRecord) await saveStatementRecord(thisRecord, statements, parsed.format);
     // la cartola trae lo que faltaba: el ajuste de esa cuenta se borra o se achica
     if (parsed.to && movements.some((m) => m.externalId?.startsWith(ADJUST_PREFIX))) await applyAdjustments({ [account]: parsed.to });
   }
 
   const result = {
+    /** tramos sin cartola en esta cuenta: entre "after" y "before" falta una, con su ajuste */
+    gaps: gaps.map(({ after, before, amount }) => ({ after, before, amount })),
     emittedAt: parsed.emittedAt,
     format: parsed.format,
     account,
@@ -781,6 +844,7 @@ export async function importStatement(body: unknown) {
 
 type ImportResult = {
   account: string;
+  gaps?: { after: string; before: string; amount: number }[];
   period: { from: string; to: string } | null;
   total: number;
   duplicates: number;
@@ -813,6 +877,10 @@ export function importSummary(r: ImportResult) {
       r.check.ok
         ? `El saldo cuadra con el banco: ${clp(r.check.bank)}.`
         : `Ojo: el banco dice ${clp(r.check.bank)} y la planilla ${clp(r.check.sheet)} (diferencia ${clp(r.check.sheet - r.check.bank)}). Puede faltar una cartola anterior.`,
+    );
+  if (r.gaps?.length)
+    lines.push(
+      ...r.gaps.map((g) => `Falta la cartola del ${dm(g.after)} al ${dm(g.before)}: agregué un ajuste de ${clp(g.amount)} para que el saldo calce con el banco.`),
     );
   if (r.notInStatement.length)
     lines.push(`No aparecen en la cartola: ${r.notInStatement.map((m) => `${m.description} ${clp(m.amount)}`).join(', ')}.`);

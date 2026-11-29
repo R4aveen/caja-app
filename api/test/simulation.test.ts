@@ -10,14 +10,15 @@ import { isoToSerial } from '../src/format.js';
 type Cell = string | number | boolean | null;
 let caja: Cell[][] = []; // índice 0 = fila 8
 let tags: Cell[][] = []; // índice 0 = fila 2
+let records: Cell[][] = []; // pestaña Cartolas, índice 0 = fila 2
 let gridRows = 1000; // como Google: escribir más abajo de la última fila es un error
 
 const COLS = 'ABCDEFGH';
 function write(range: string, values: Cell[][]) {
-  const m = range.match(/^'(Caja|Etiquetas)'!([A-H])(\d+)(?::([A-H])(\d+))?$/);
+  const m = range.match(/^'(Caja|Etiquetas|Cartolas)'!([A-H])(\d+)(?::([A-H])(\d+))?$/);
   if (!m) throw new Error(`rango que el simulador no entiende: ${range}`);
   const [, tab, c1, r1] = m;
-  const grid = tab === 'Caja' ? caja : tags;
+  const grid = tab === 'Caja' ? caja : tab === 'Etiquetas' ? tags : records;
   const first = tab === 'Caja' ? 8 : 2;
   const lastRow = Number(r1) + values.length - 1;
   if (tab === 'Caja' && lastRow > gridRows) throw new Error(`Range (Caja!A${r1}) exceeds grid limits. Max rows: ${gridRows}`);
@@ -47,6 +48,7 @@ vi.mock('../src/sheets.js', () => ({
       if (r === "'Caja'!A8:H") return caja.map((x) => (blank(x) ? [] : x.slice(0, 8)));
       if (r === "'Caja'!A8:A") return caja.map((x) => [x[0] ?? '']);
       if (r === "'Etiquetas'!A2:E") return tags;
+      if (r === "'Cartolas'!A2:G") return records;
       return [];
     }),
   ),
@@ -129,6 +131,7 @@ const be2 = () => bePdf('2026-11-02', '2026-11-16', closingOf(50000, BE1), BE2);
 beforeEach(() => {
   caja = [];
   tags = [];
+  records = [];
   gridRows = 1000;
   files.clear();
 });
@@ -279,6 +282,52 @@ describe('correos y cartolas juntos', () => {
       ['BancoEstado', 2900, null],
     ]);
     expect(s.chile + s.be).toBe(100000);
+  });
+});
+
+describe('cartolas que faltan', () => {
+  // tres cartolas seguidas; la del medio no llegó
+  const A: R[] = [['2026-09-10', 'Pago:a', null, 1000, 'be:1']];
+  const B: R[] = [['2026-10-10', 'Pago:b', null, 7000, 'be:2'], ['2026-10-12', 'Traspaso De:Ana', 2000, null, 'be:3']];
+  const C: R[] = [['2026-11-10', 'Pago:c', null, 500, 'be:4']];
+  const a = () => bePdf('2026-09-01', '2026-09-30', 20000, A);
+  const b = () => bePdf('2026-10-01', '2026-10-31', closingOf(20000, A), B);
+  const c = () => bePdf('2026-11-01', '2026-11-30', closingOf(closingOf(20000, A), B), C);
+
+  it('si falta una cartola, un ajuste exacto deja el saldo igual al del banco', async () => {
+    await commit(file(a()));
+    const r = await commit(file(c()));
+    expect(r.gaps).toEqual([{ after: '2026-09-30', before: '2026-11-01', amount: -5000 }]);
+    expect(r.check?.ok).toBe(true);
+    expect((await state()).be).toBe(c().closing);
+  });
+
+  it('cuando llega la que faltaba, el ajuste desaparece y no se duplica nada', async () => {
+    await commit(file(a()));
+    await commit(file(c()));
+    const r = await commit(file(b()));
+    expect(r.gaps).toEqual([]);
+    expect(r.check?.ok).toBe(true);
+    const s = await state();
+    expect(s.be).toBe(c().closing);
+    expect(s.movements.filter((m) => m.externalId?.startsWith('tramo:'))).toHaveLength(0);
+    expect(s.count).toBe(1 + A.length + B.length + C.length); // + saldo inicial
+  });
+
+  it('en cualquier orden y dos veces cada una, termina igual', async () => {
+    for (const f of [c, a, b, c, a, b]) await commit(file(f()));
+    const s = await state();
+    expect(s.be).toBe(c().closing);
+    expect(s.count).toBe(1 + A.length + B.length + C.length);
+  });
+
+  it('rehacer borra también los ajustes de tramo y el registro de cartolas', async () => {
+    await commit(file(a()));
+    await commit(file(c()));
+    await rebuildAccount({ account: 'BancoEstado', confirm: true });
+    expect((await state()).count).toBe(0);
+    await commit(file(c()));
+    expect((await state()).be).toBe(c().closing);
   });
 });
 

@@ -48,3 +48,6 @@ export const TAGS = { title: 'Etiquetas', range: "'Etiquetas'!A2:E", firstRow: 2
 
 /** Ids de líneas de cartola PDF (BancoEstado: Nº de documento; Banco de Chile: período y posición). */
 export const STATEMENT_REF = /^(be|bch):/;
+
+/** Una fila por cartola PDF importada: cuenta | desde | hasta | saldo inicial | saldo final | formato | importada */
+export const STATEMENTS = { title: 'Cartolas', range: "'Cartolas'!A2:G", firstRow: 2 };

@@ -140,6 +140,8 @@ export interface ImportResult {
   opening?: { action: 'add' | 'update'; amount: number; date: string } | null;
   /** saldo que trae la cartola contra cómo queda la planilla al final del período */
   check?: { bank: number; sheet: number; ok: boolean } | null;
+  /** tramos sin cartola en esta cuenta, con el ajuste que deja el saldo igual al banco */
+  gaps?: { after: string; before: string; amount: number }[];
   /** provisorios del período que no aparecen en la cartola */
   notInStatement?: { date: string; description: string; amount: number }[];
   total: number;
