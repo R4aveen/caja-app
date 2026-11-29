@@ -368,6 +368,52 @@ export async function pairTransfers() {
   };
 }
 
+/**
+ * Borra de una cuenta las filas que vinieron de cartolas (para volver a importarlas limpias).
+ * Mantiene lo provisorio y lo que vino por aviso de correo (tiene id de correo u operación).
+ * Los traspasos de otras cuentas que estaban emparejados con esas filas vuelven a ser gasto o ingreso
+ * hasta que la nueva importación los empareje otra vez.
+ */
+export async function rebuildAccount(body: unknown) {
+  const { account: raw, confirm } = (body ?? {}) as { account?: string; confirm?: boolean };
+  const account = validAccount(raw, 'Rehacer');
+  if (confirm !== true) throw new HttpError(400, 'Esto borra filas de la planilla: manda confirm: true.');
+  const { movements } = await loadCore();
+  const fromStatement = (m: Movement) =>
+    m.account === account && m.status === 'confirmed' && (!m.externalId || /^(be:|apertura:)/.test(m.externalId));
+  const ownTransfer = /^traspaso (a|de):/i;
+  let reverted = 0;
+  const kept: RowValues[] = [];
+  for (const m of movements) {
+    if (fromStatement(m)) continue;
+    let { ingreso, egreso, internal } = m;
+    // pata de un traspaso emparejado sin id: vuelve a ser gasto o ingreso para que se empareje de nuevo
+    if (m.account !== account && internal && !m.externalId && ownTransfer.test(m.description)) {
+      if (internal < 0) egreso = -internal;
+      else ingreso = internal;
+      internal = null;
+      reverted++;
+    }
+    kept.push([
+      isoToSerial(m.date),
+      m.description,
+      ingreso ?? '',
+      egreso ?? '',
+      m.account,
+      internal ?? '',
+      m.status === 'provisional' ? STATUS.provisional : STATUS.confirmed,
+      m.externalId ?? '',
+    ]);
+  }
+  const removed = movements.length - kept.length;
+  if (!removed) return { account, removed: 0, reverted: 0 };
+  // se reescribe la tabla completa: las filas que quedan arriba y el resto en blanco
+  const last = Math.max(...movements.map((m) => m.row));
+  const blanks = Array.from({ length: last - CAJA.firstRow + 1 - kept.length }, () => ['', '', '', '', '', '', '', ''] as Cell[]);
+  await updateValues(`'Caja'!A${CAJA.firstRow}:H${last}`, [...kept, ...blanks] as Cell[][]);
+  return { account, removed, reverted };
+}
+
 export async function addMovements(body: unknown) {
   const items = validate((body as { items?: unknown })?.items);
   const rows: RowValues[] = items.flatMap((m): RowValues[] => {
@@ -416,14 +462,24 @@ export async function importStatement(body: unknown) {
 
   const { movements, rules } = await loadCore();
   const mine = movements.filter((m) => m.account === account);
-  // se cruza solo dentro de la misma cuenta; un traspaso interno cuenta con su monto original
-  const existing = mine.map((m) => ({
-    row: m.row,
-    serial: isoToSerial(m.date),
-    signed: (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0),
-    provisional: m.status === 'provisional',
-  }));
-  const { fresh, duplicates, confirmed } = reconcile(parsed.rows, existing, RECONCILE_DAYS);
+  // Las líneas con número de documento (BancoEstado) se reconocen por ese número: dos movimientos
+  // del mismo monto el mismo día, uno en cada cartola, ya no se confunden.
+  const ids = new Set(movements.map((m) => m.externalId).filter(Boolean));
+  const known = parsed.rows.filter((r) => r.ref && ids.has(r.ref));
+  const pending = parsed.rows.filter((r) => !(r.ref && ids.has(r.ref)));
+  // se cruza solo dentro de la misma cuenta, sin tocar filas que ya son de otra línea de cartola;
+  // un traspaso interno cuenta con su monto original
+  const existing = mine
+    .filter((m) => !m.externalId?.startsWith('be:'))
+    .map((m) => ({
+      row: m.row,
+      serial: isoToSerial(m.date),
+      signed: (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0),
+      provisional: m.status === 'provisional',
+    }));
+  const rec = reconcile(pending, existing, RECONCILE_DAYS);
+  const { fresh, confirmed } = rec;
+  const duplicates = [...known, ...rec.duplicates];
   const byRow = new Map(movements.map((m) => [m.row, m]));
 
   // saldo inicial: si la cartola es la más antigua que tenemos de esta cuenta, su "saldo anterior" entra como punto de partida
@@ -445,11 +501,14 @@ export async function importStatement(body: unknown) {
     const toSerial = isoToSerial(parsed.to);
     const confirmedSerial = new Map(confirmed.map((c) => [c.row, c.incoming.serial]));
     const signed = (m: Movement) => (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0);
+    const refs = new Set(parsed.rows.map((r) => r.ref).filter(Boolean));
     let sheet = 0;
     for (const m of mine) {
       if (opening?.action === 'update' && m.row === openingRow?.row) continue;
       const serial = confirmedSerial.get(m.row) ?? isoToSerial(m.date);
-      if (serial <= toSerial) sheet += signed(m);
+      // el último día lo comparte con la cartola siguiente: sus líneas no cuentan para esta
+      const nextStatement = serial === toSerial && m.externalId?.startsWith('be:') && !refs.has(m.externalId);
+      if (serial <= toSerial && !nextStatement) sheet += signed(m);
       if (m.status === 'provisional' && !confirmedSerial.has(m.row) && serial >= fromSerial && serial <= toSerial) notInStatement.push(m);
     }
     for (const r of fresh) if (r.serial <= toSerial) sheet += (r.ingreso ?? 0) - (r.egreso ?? 0);
@@ -473,6 +532,8 @@ export async function importStatement(body: unknown) {
       // el provisorio toma la fecha y la descripción que trae el banco
       { range: `'Caja'!A${c.row}:B${c.row}`, values: [[c.incoming.serial, c.incoming.description]] as Cell[][] },
       { range: `'Caja'!G${c.row}`, values: [[STATUS.confirmed]] as Cell[][] },
+      // si no tenía id (anotado a mano), se queda con el número de documento
+      ...(c.incoming.ref && !byRow.get(c.row)?.externalId ? [{ range: `'Caja'!H${c.row}`, values: [[c.incoming.ref]] as Cell[][] }] : []),
     ]);
     if (opening?.action === 'update' && openingRow)
       updates.push({
@@ -481,7 +542,7 @@ export async function importStatement(body: unknown) {
       });
     if (updates.length) await batchUpdateValues(updates);
 
-    const rows: RowValues[] = fresh.map((r) => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '', STATUS.confirmed, '']);
+    const rows: RowValues[] = fresh.map((r) => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '', STATUS.confirmed, r.ref ?? '']);
     // el saldo inicial va en "Entre mis cuentas": suma al saldo pero no cuenta como ingreso del mes
     if (opening?.action === 'add')
       rows.unshift([isoToSerial(opening.date), `Saldo inicial ${account}`, '', '', account, opening.amount, STATUS.confirmed, openingId]);

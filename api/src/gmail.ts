@@ -3,10 +3,10 @@
 
 import { HttpError } from './sheets.js';
 
-export const GMAIL_ACTIONS = ['revisar', 'revisar30', 'cartolas', 'estado'] as const;
+export const GMAIL_ACTIONS = ['revisar', 'revisar30', 'cartolas', 'rehacer', 'estado'] as const;
 export type GmailAction = (typeof GMAIL_ACTIONS)[number];
 
-export async function runGmail(action: GmailAction, desde?: string) {
+export async function runGmail(action: GmailAction, desde?: string, account?: string) {
   const url = process.env.GMAIL_SCRIPT_URL;
   if (!url) throw new HttpError(400, 'Falta GMAIL_SCRIPT_URL en Vercel: es la URL de la aplicación web del script de Gmail.');
   if (desde !== undefined && !/^\d{4}\/\d{2}\/\d{2}$/.test(desde)) throw new HttpError(400, 'La fecha debe venir como AAAA/MM/DD.');
@@ -14,7 +14,7 @@ export async function runGmail(action: GmailAction, desde?: string) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ secret: process.env.APP_API_KEY, action, desde }),
+    body: JSON.stringify({ secret: process.env.APP_API_KEY, action, desde, account }),
     redirect: 'follow',
   });
   const text = await res.text();

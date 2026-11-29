@@ -25,6 +25,13 @@ const ACTIONS = {
   revisar30: function () { return revisar_(Date.now() - 30 * 86400000); },
   cartolas: function (p) { return importarCartolas_(p.desde || HISTORY_FROM); },
   estado: function () { return estado_(); },
+  // borra lo que vino de cartolas de esa cuenta y las vuelve a importar todas, de la más antigua a la más nueva
+  rehacer: function (p) {
+    const rebuild = call_('/rebuild', { account: p.account || 'BancoEstado', confirm: true });
+    const result = importarCartolas_(p.desde || '2020/01/01');
+    const pair = call_('/pair');
+    return Object.assign({}, result, { rebuild: rebuild, paired: pair.paired });
+  },
 };
 
 /** La API llama aquí con { secret, action, desde? }. */

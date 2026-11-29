@@ -131,9 +131,11 @@ function Automatic() {
   const qc = useQueryClient();
   const status = useQuery({ queryKey: ['gmail'], queryFn: api.gmailStatus, staleTime: 30_000, retry: false });
   const run = useMutation({
-    mutationFn: (v: { action: GmailAction; desde?: string }) => api.gmail(v.action, v.desde),
+    mutationFn: (v: { action: GmailAction; desde?: string; account?: string }) => api.gmail(v.action, v.desde, v.account),
     onSuccess: () => qc.invalidateQueries(),
   });
+  // rehacer borra filas: pide un segundo toque
+  const [sure, setSure] = useState(false);
   const busy = run.isPending ? run.variables?.action : null;
   const s = status.data;
   const installed = !!s?.triggers.includes('revisarCorreos');
@@ -173,6 +175,21 @@ function Automatic() {
         loading={busy === 'cartolas'}
       />
       <T v="small">Busca en tu correo todas las cartolas del Chile y BancoEstado y las importa de la más antigua a la más nueva. Puede tardar un par de minutos.</T>
+      <Button
+        label={sure ? 'Sí, rehacer BancoEstado' : 'Rehacer BancoEstado desde las cartolas'}
+        kind="quiet"
+        onPress={() => {
+          if (!sure) return setSure(true);
+          setSure(false);
+          run.mutate({ action: 'rehacer', account: 'BancoEstado' });
+        }}
+        loading={busy === 'rehacer'}
+      />
+      <T v="small">
+        {sure
+          ? 'Borra las filas de BancoEstado que vinieron de cartolas y las vuelve a importar todas desde tu correo. Lo provisorio y lo que llegó por aviso se mantiene. Toca otra vez para seguir.'
+          : 'Si BancoEstado no cuadra con el banco, lo arma de nuevo desde cero con todas sus cartolas.'}
+      </T>
     </Section>
   );
 }
@@ -183,8 +200,10 @@ function RunResult({ r }: { r: EmailRun }) {
   const st = r.statements ?? [];
   const bad = st.filter((x) => !x.ok || (x.check && !x.check.ok));
   const lines = [
+    r.rebuild ? `Borré ${r.rebuild.removed} filas de ${r.rebuild.account} y las importé de nuevo.` : '',
     e ? `${e.received} correos: ${e.added} nuevos, ${e.linked} enlazados, ${e.existing} ya estaban.` : '',
     st.length ? `${st.length} ${st.length === 1 ? 'cartola' : 'cartolas'}: ${st.filter((x) => x.check?.ok).length} cuadran con el banco.` : '',
+    r.paired ? `${r.paired} traspasos entre tus cuentas emparejados.` : '',
     ...bad.map((x) =>
       x.ok
         ? `${x.account} ${x.period ? `${x.period.from.slice(8)}/${x.period.from.slice(5, 7)} al ${x.period.to.slice(8)}/${x.period.to.slice(5, 7)}` : ''}: no cuadra por ${money(Math.abs((x.check?.sheet ?? 0) - (x.check?.bank ?? 0)))}.`

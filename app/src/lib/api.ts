@@ -155,6 +155,9 @@ export interface StatementRun {
 
 export interface EmailRun {
   at?: number;
+  /** al rehacer una cuenta: filas borradas y traspasos que se soltaron para emparejarse de nuevo */
+  rebuild?: { account: string; removed: number; reverted: number };
+  paired?: number;
   ok: boolean;
   busy?: boolean;
   error?: string;
@@ -171,7 +174,7 @@ export interface GmailStatus {
   triggers: string[];
 }
 
-export type GmailAction = 'revisar' | 'revisar30' | 'cartolas';
+export type GmailAction = 'revisar' | 'revisar30' | 'cartolas' | 'rehacer';
 
 export interface NewMovement {
   date: string;
@@ -248,7 +251,7 @@ export const api = {
   pair: () => request<{ paired: number; savings?: number }>('/pair', { method: 'POST' }),
   // el script de Gmail corre en tu cuenta de Google; la API le pasa la orden
   gmailStatus: () => request<GmailStatus>('/gmail/status'),
-  gmail: (action: GmailAction, desde?: string) =>
-    request<EmailRun & { desde?: string }>('/gmail', { method: 'POST', body: JSON.stringify({ action, desde }) }),
+  gmail: (action: GmailAction, desde?: string, account?: string) =>
+    request<EmailRun & { desde?: string }>('/gmail', { method: 'POST', body: JSON.stringify({ action, desde, account }) }),
   test: (conn: Connection) => request<Dashboard>('/dashboard', {}, conn),
 };

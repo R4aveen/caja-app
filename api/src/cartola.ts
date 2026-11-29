@@ -2,6 +2,8 @@ import * as XLSX from 'xlsx';
 import { isoToSerial, normalizeDescription } from './format.js';
 
 export interface ParsedRow {
+  /** Número de documento del banco, si la cartola lo trae (BancoEstado). Identifica la línea sin ambigüedad. */
+  ref?: string;
   serial: number;
   description: string;
   ingreso: number | null;

@@ -200,3 +200,43 @@ describe('cuenta de ahorro', () => {
     ]);
   });
 });
+
+describe('rehacer una cuenta desde sus cartolas', () => {
+  it('borra lo que vino de cartolas, deja lo del correo y suelta los traspasos emparejados', async () => {
+    rows = [
+      [46328, 'Saldo inicial BancoEstado', '', '', 'BancoEstado', 144313, 'Confirmado', 'apertura:BancoEstado'],
+      [46330, 'Traspaso A:Bastian Rojas', '', '', 'Banco de Chile', -20000, 'Confirmado', ''],
+      [46330, 'Traspaso De:Bastian Pool Rojas Lillo', '', '', 'BancoEstado', 20000, 'Confirmado', 'be:1166060'],
+      [46331, 'Pago:uber', '', 5000, 'BancoEstado', '', 'Confirmado', ''],
+      [46351, 'Pago:disney', '', 15990, 'BancoEstado', '', 'Provisorio', 'gm:abc'],
+      [46351, 'Pago:de Sueldos', 500000, '', 'Banco de Chile', '', 'Confirmado', ''],
+    ];
+    const { rebuildAccount } = await import('../src/service.js');
+    await expect(rebuildAccount({ account: 'BancoEstado' })).rejects.toThrow('confirm');
+    const r = await rebuildAccount({ account: 'BancoEstado', confirm: true });
+    expect(r).toEqual({ account: 'BancoEstado', removed: 3, reverted: 1 });
+    expect(writes[0].range).toBe("'Caja'!A8:H13");
+    expect(writes[0].values).toEqual([
+      [46330, 'Traspaso A:Bastian Rojas', '', 20000, 'Banco de Chile', '', 'Confirmado', ''],
+      [46351, 'Pago:disney', '', 15990, 'BancoEstado', '', 'Provisorio', 'gm:abc'],
+      [46351, 'Pago:de Sueldos', 500000, '', 'Banco de Chile', '', 'Confirmado', ''],
+      ['', '', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', '', ''],
+    ]);
+  });
+
+  it('una línea de cartola con número de documento nunca se confunde con otra del mismo monto y día', async () => {
+    rows = [
+      ...base(),
+      [46328, 'Traspaso De:Jeimy Lillo', 10000, '', 'BancoEstado', '', 'Confirmado', 'be:111'],
+    ];
+    statement = {
+      format: 'bancoestado-pdf', account: 'BancoEstado', emittedAt: null, from: '2026-11-02', to: '2026-11-16', opening: 10000, closing: 20000,
+      rows: [{ ref: 'be:222', serial: 46328, description: 'Traspaso De:Rojas Rebolledo', ingreso: 10000, egreso: null }],
+    };
+    const r = await importStatement({ fileBase64: 'JVBERg==' });
+    expect(r.duplicates).toBe(0);
+    expect(r.fresh).toHaveLength(1);
+  });
+});

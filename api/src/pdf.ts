@@ -164,7 +164,10 @@ export function parseBancoEstadoLines(lines: PdfLine[]): PdfStatement | null {
     const stated = money(saldoItem.s);
     if (balance !== stated)
       throw new Error(`La cartola de BancoEstado no cuadra en ${date.s} (${desc}): calculé ${balance} y la cartola dice ${stated}.`);
+    // Nº DOCTO: primera columna, a veces vacío
+    const docto = l.items.find((it) => it.x < 100 && /^\d{4,}$/.test(it.s))?.s;
     rows.push({
+      ...(docto ? { ref: `be:${docto}` } : {}),
       serial: isoToSerial(iso(m[1], m[2], m[3])),
       description: bancoEstadoDescription(desc),
       ingreso: abono || null,

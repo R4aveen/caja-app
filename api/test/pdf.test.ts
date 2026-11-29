@@ -13,14 +13,14 @@ const bancoEstado: PdfLine[] = [
   L(962, [69, 'Nº'], [84, 'CUENTA'], [221, 'MONEDA'], [343, 'SUCURSAL'], [645, 'SALDO ANTERIOR']),
   L(950, [69, '00000000'], [221, 'PESOS'], [343, 'CENTRAL'], [736, '144.313']),
   L(908, [204, 'DESCRIPCIÓN'], [363, 'SUC'], [410, 'CARGOS O GIROS'], [506, 'ABONOS O DEPOSITOS'], [629, 'FECHA'], [718, 'SALDO']),
-  L(889, [69, '1'], [111, 'TEF A JUAN PEREZ SOTO'], [359, '001'], [460, '127.000'], [592, '0'], [619, '02/11/2026'], [751, '17.313']),
-  L(851, [69, '2'], [111, 'TRANSFERENCIA DE MARIA GONZALEZ'], [359, '001'], [484, '0'], [572, '10.000'], [619, '02/11/2026'], [751, '27.313']),
-  L(813, [69, '3'], [111, 'TEF DE BASTIAN POOL ROJAS LILLO'], [359, '001'], [484, '0'], [572, '20.000'], [619, '04/11/2026'], [751, '47.313']),
-  L(718, [69, '4'], [111, 'PAGO AUTOMATICO PASAJE QR'], [359, '001'], [475, '795'], [592, '0'], [619, '05/11/2026'], [756, '46.518']),
+  L(889, [69, '8089374'], [111, 'TEF A JUAN PEREZ SOTO'], [359, '001'], [460, '127.000'], [592, '0'], [619, '02/11/2026'], [751, '17.313']),
+  L(851, [69, '7015170'], [111, 'TRANSFERENCIA DE MARIA GONZALEZ'], [359, '001'], [484, '0'], [572, '10.000'], [619, '02/11/2026'], [751, '27.313']),
+  L(813, [69, '1166060'], [111, 'TEF DE BASTIAN POOL ROJAS LILLO'], [359, '001'], [484, '0'], [572, '20.000'], [619, '04/11/2026'], [751, '47.313']),
+  L(718, [69, '8034053'], [111, 'PAGO AUTOMATICO PASAJE QR'], [359, '001'], [475, '795'], [592, '0'], [619, '05/11/2026'], [756, '46.518']),
   // descripción en su propia línea, un poco arriba de los montos
   L(437, [111, 'GIRO CAJERO AUTOMATICO 19:14 2026-1']),
-  L(433, [69, '5'], [359, '001'], [464, '20.000'], [592, '0'], [619, '10/11/2026'], [751, '26.518']),
-  L(376, [69, '6'], [111, 'PAGO GOOGLE PLAY YOUTU'], [359, '001'], [469, '5.500'], [592, '0'], [619, '16/11/2026'], [751, '21.018']),
+  L(433, [69, '8068237'], [359, '001'], [464, '20.000'], [592, '0'], [619, '10/11/2026'], [751, '26.518']),
+  L(376, [69, '8009740'], [111, 'PAGO GOOGLE PLAY YOUTU'], [359, '001'], [469, '5.500'], [592, '0'], [619, '16/11/2026'], [751, '21.018']),
 ];
 
 const chile: PdfLine[] = [
@@ -39,6 +39,7 @@ describe('cartola PDF de BancoEstado', () => {
   it('lee período, saldo anterior, movimientos y cuadra con el saldo de cada línea', () => {
     const r = parseBancoEstadoLines(bancoEstado)!;
     expect(r).toMatchObject({ account: 'BancoEstado', from: '2026-11-02', to: '2026-11-16', opening: 144313, closing: 21018 });
+    expect(r.rows.map((x) => x.ref)).toEqual(['be:8089374', 'be:7015170', 'be:1166060', 'be:8034053', 'be:8068237', 'be:8009740']);
     expect(r.rows.map((x) => [serialToIso(x.serial), x.description, x.ingreso, x.egreso])).toEqual([
       ['2026-11-02', 'Traspaso A:Juan Perez Soto', null, 127000],
       ['2026-11-02', 'Traspaso De:Maria Gonzalez', 10000, null],
