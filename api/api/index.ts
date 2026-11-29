@@ -1,5 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../src/sheets.js';
+import { ingestEmails, morningDigest, pending, telegramUpdate } from '../src/automation.js';
+import { telegram } from '../src/telegram.js';
 import { addMovements, getDashboard, importStatement, listMovements, pairTransfers, saveFixed, updateSettings } from '../src/service.js';
 
 const CORS = {
@@ -9,6 +11,12 @@ const CORS = {
 };
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: CORS });
+
+function sameSecret(given: string, expected: string) {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 function authorized(request: Request) {
   const expected = process.env.APP_API_KEY;
@@ -28,6 +36,18 @@ async function route(request: Request): Promise<Response> {
 
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (path === '/health') return json({ ok: true });
+  if (path === '/telegram' && method === 'POST') {
+    // Telegram manda el secreto que definimos al registrar el webhook
+    const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+    if (!secret || !sameSecret(request.headers.get('x-telegram-bot-api-secret-token') ?? '', secret)) return json({ error: 'No autorizado' }, 401);
+    try {
+      await telegramUpdate(await request.json());
+    } catch (e) {
+      // si devolvemos error, Telegram reintenta el mismo mensaje una y otra vez
+      console.error('telegram', e);
+    }
+    return json({ ok: true });
+  }
   if (!authorized(request)) return json({ error: 'Clave incorrecta. Revisa la clave en Ajustes.' }, 401);
 
   const month = url.searchParams.get('month') ?? undefined;
@@ -46,6 +66,16 @@ async function route(request: Request): Promise<Response> {
   if (path === '/import' && method === 'POST') return json(await importStatement(await body()));
   if (path === '/pair' && method === 'POST') return json(await pairTransfers());
   if (path === '/fixed' && method === 'PUT') return json(await saveFixed(await body()));
+  if (path === '/ingest/email' && method === 'POST') return json(await ingestEmails(await body()));
+  if (path === '/digest' && method === 'POST') return json(await morningDigest());
+  if (path === '/pending' && method === 'GET') return json(await pending());
+  if (path === '/telegram/setup' && method === 'POST') {
+    const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+    if (!process.env.TELEGRAM_BOT_TOKEN || !secret) throw new HttpError(400, 'Faltan TELEGRAM_BOT_TOKEN o TELEGRAM_WEBHOOK_SECRET en Vercel.');
+    const hook = `${url.origin}/api/telegram`;
+    const res = await telegram('setWebhook', { url: hook, secret_token: secret, allowed_updates: ['message'] });
+    return json({ webhook: hook, telegram: res });
+  }
   if (path === '/settings' && method === 'PUT') return json(await updateSettings(await body()));
   return json({ error: `No existe ${method} ${path}` }, 404);
 }

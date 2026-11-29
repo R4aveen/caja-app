@@ -1,0 +1,7 @@
+{
+ "id": "m-be-rechazo",
+ "from": "notificaciones@correo.bancoestado.cl",
+ "subject": "Pago rechazado por saldo insuficiente",
+ "date": "2026-11-23T10:00:00Z",
+ "body": "Tu pago fue rechazado por saldo insuficiente."
+}

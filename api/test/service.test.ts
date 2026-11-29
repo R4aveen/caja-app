@@ -14,7 +14,7 @@ vi.mock('../src/sheets.js', () => ({
   HttpError: class HttpError extends Error { constructor(public status: number, m: string) { super(m); } },
   batchGet: vi.fn(async (ranges: string[]) =>
     ranges.map((r) => {
-      if (r.startsWith("'Caja'!A8:F")) return rows;
+      if (r.startsWith("'Caja'!A8:H")) return rows;
       if (r === "'Caja'!A8:A") return rows.map((x: unknown[]) => [x[0]]);
       if (r.includes('A55:A62')) return names;
       if (r.includes('I55:I62')) return rules;
@@ -75,10 +75,10 @@ describe('agregar movimientos', () => {
       { date: '2026-11-28', kind: 'traspaso_de', name: 'luna barrientos', amount: 20000 },
     ] });
     expect(res.added).toBe(2);
-    expect(writes[0].range).toBe("'Caja'!A152:F153");
+    expect(writes[0].range).toBe("'Caja'!A152:H153");
     expect(writes[0].values).toEqual([
-      [46354, 'Pago:jumbo Puente Alto', '', 15990, 'Banco de Chile', ''],
-      [46354, 'Traspaso De:Luna Barrientos', 20000, '', 'Banco de Chile', ''],
+      [46354, 'Pago:jumbo Puente Alto', '', 15990, 'Banco de Chile', '', 'Provisorio', ''],
+      [46354, 'Traspaso De:Luna Barrientos', 20000, '', 'Banco de Chile', '', 'Provisorio', ''],
     ]);
     expect(JSON.stringify(batches[0])).toContain('sortRange');
   });
@@ -92,8 +92,8 @@ describe('cuentas y traspasos propios', () => {
   it('un traspaso entre mis cuentas se anota con sus dos patas', async () => {
     await addMovements({ items: [{ date: '2026-11-28', kind: 'interno', name: '', amount: 50000, account: 'Banco de Chile', toAccount: 'Tenpo' }] });
     expect(writes[0].values).toEqual([
-      [46354, 'Traspaso A:Tenpo', '', '', 'Banco de Chile', -50000],
-      [46354, 'Traspaso De:Banco de Chile', '', '', 'Tenpo', 50000],
+      [46354, 'Traspaso A:Tenpo', '', '', 'Banco de Chile', -50000, 'Provisorio', ''],
+      [46354, 'Traspaso De:Banco de Chile', '', '', 'Tenpo', 50000, 'Provisorio', ''],
     ]);
   });
 
@@ -131,8 +131,8 @@ describe('cuentas y traspasos propios', () => {
   it('el dashboard separa saldo por cuenta y trae gastos fijos', async () => {
     rows = [
       ...baseRows,
-      [46354, 'Traspaso De:Banco de Chile', '', '', 'Tenpo', 50000],
-      [46354, 'Traspaso A:Tenpo', '', '', 'Banco de Chile', -50000],
+      [46354, 'Traspaso De:Banco de Chile', '', '', 'Tenpo', 50000, 'Provisorio', ''],
+      [46354, 'Traspaso A:Tenpo', '', '', 'Banco de Chile', -50000, 'Provisorio', ''],
     ];
     const d = await getDashboard('2026-11');
     expect(d.saldo).toBe(295480);

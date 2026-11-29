@@ -103,6 +103,50 @@ Todos piden el header `x-api-key`, salvo `/api/health`.
 | `PUT /api/fixed` | `{ items: [{ name, amount, day, match, active }] }`; reemplaza la lista de Gastos fijos |
 | `POST /api/pair` | Vuelve a buscar traspasos entre tus cuentas para emparejar |
 | `PUT /api/settings` | `{ cushion, cut, antThreshold, postPaydayDays }`; escribe en Resumen!E12:E15 |
+| `POST /api/ingest/email` | `{ emails: [{ id, from, subject, date, body \| html }], alreadySeen? }`; lo usa el script de Gmail |
+| `POST /api/digest` | Manda el resumen del día por Telegram |
+| `GET /api/pending` | Movimientos provisorios y los que llevan más de 5 días sin aparecer en la cartola |
+| `POST /api/telegram/setup` | Registra el webhook del bot (una vez) |
+| `POST /api/telegram` | Lo llama Telegram; pide el header de secreto del webhook, no la `x-api-key` |
+
+## Automático: correos del banco y Telegram
+
+Cada aviso que el banco te manda al correo queda anotado en la planilla en minutos, sin abrir la app.
+
+**Qué lee**
+
+| Banco | Correo | Queda como |
+|---|---|---|
+| Banco de Chile | Cargo en Cuenta | `Pago:comercio` |
+| Banco de Chile | Transferencia a Terceros | `Traspaso A:persona`, o traspaso entre tus cuentas si el destino eres tú |
+| Banco de Chile | Aviso de transferencia de fondos | la llegada del traspaso a tu otra cuenta (mismo número de operación, no se duplica) |
+| BancoEstado | Notificación de compra (débito, e-commerce, internacional) | `Pago:comercio` |
+| BancoEstado | Cobro pasaje QR | `Pago:metro Pasaje Qr` |
+| BancoEstado | Notificación de giro | `Giro Cajero ...` |
+| BancoEstado | Aviso de envío o recepción de dinero | `Traspaso De:persona` |
+
+Se ignoran los pagos rechazados, los pasajes que no se pudieron cobrar, cambios de clave y cartolas. Si llega un aviso del banco que no sabe leer, te avisa por Telegram. Tenpo no manda correos: sigue entrando con la cartola.
+
+**Provisorio y confirmado.** Caja tiene dos columnas nuevas: **Estado** (G) e **ID** (H); el saldo pasó a la columna I. Lo que llega por correo o anotas a mano queda *Provisorio* (en cursiva gris). Al importar la cartola, cada provisorio se cruza con su línea (misma cuenta y monto, hasta 3 días de diferencia) y pasa a *Confirmado* con la fecha y descripción del banco. Nada se duplica:
+
+- el mismo correo dos veces se reconoce por su ID;
+- si ya habías anotado el gasto a mano (o venía de la cartola), el correo solo le pone el ID;
+- un traspaso a tu propia cuenta se anota con sus dos patas de una vez, venga primero el correo de salida o el de llegada.
+
+**Telegram.** Por cada movimiento nuevo te llega un mensaje con lo que llevas del día y lo que te queda. A las 8 llega el resumen: el diario de hoy, lo de ayer, gastos fijos de los próximos 3 días y provisorios que no aparecen en la cartola hace más de 5 días. Comandos del bot: `/hoy`, `/gasto 4500 almuerzo` (agrega `bancoestado` o `tenpo` al final si no fue con el Chile), `/pendientes`.
+
+### Ponerlo en marcha
+
+1. **Bot de Telegram.** En Telegram, habla con @BotFather, manda `/newbot` y copia el token.
+2. **Variables en Vercel** (proyecto de la API, Settings > Environment Variables):
+   - `TELEGRAM_BOT_TOKEN`: el token del paso 1.
+   - `TELEGRAM_WEBHOOK_SECRET`: cualquier texto largo al azar (solo letras, números, `_` y `-`).
+   - `TELEGRAM_CHAT_ID`: déjalo vacío por ahora.
+   Vuelve a desplegar.
+3. **Conectar el bot:** `curl -X POST https://TU-API.vercel.app/api/telegram/setup -H "x-api-key: TU_CLAVE"`. Escríbele cualquier cosa al bot: te responde con tu chat id. Ponlo en `TELEGRAM_CHAT_ID` y despliega otra vez.
+4. **Script de Gmail.** Entra a [script.google.com](https://script.google.com) con tu cuenta de Gmail, crea un proyecto, pega `api/scripts/gmail-ingest.gs` y sigue las instrucciones del comienzo del archivo (dos propiedades y ejecutar `instalar`). Corre dentro de tu cuenta de Google: no hay que publicar ninguna app ni renovar permisos.
+
+La primera vez trae los avisos de los últimos 3 días. Lo de BancoEstado aparece desde ese momento: para que su saldo calce, importa una vez su cartola o anota su saldo inicial como un ingreso.
 
 ## Varias cuentas y traspasos entre ellas
 
@@ -115,9 +159,9 @@ La pestaña **Caja** tiene una columna **Cuenta** y otra **Entre mis cuentas**. 
 
 ## Cómo escribe en la planilla
 
-- Agrega las filas al final de **Caja** (columnas A a F) y después ordena por fecha, con los ingresos primero dentro del mismo día. La columna SALDO es una fórmula y se recalcula sola.
+- Agrega las filas al final de **Caja** (columnas A a H) y después ordena por fecha, con los ingresos primero dentro del mismo día. La columna SALDO (I) es una fórmula y se recalcula sola.
 - Las descripciones quedan como las tuyas: `Pago:jumbo Puente Alto`, `Traspaso A:Luna Barrientos`.
-- Al importar, compara fecha y monto contando repeticiones: si hubo dos pagos iguales el mismo día y en la planilla hay uno, agrega solo el que falta.
+- Al importar, compara fecha y monto contando repeticiones: si hubo dos pagos iguales el mismo día y en la planilla hay uno, agrega solo el que falta. Los provisorios se confirman aunque la fecha difiera hasta 3 días.
 - Las categorías salen de las reglas de **Estadísticas!I55:I62**. Si cambias una regla allá, la app la usa de inmediato.
 - Si mueves celdas en la planilla, actualiza `api/src/layout.ts`.
 

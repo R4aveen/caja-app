@@ -5,11 +5,18 @@ export const CAJA = {
   title: 'Caja',
   firstRow: 8, // primera fila de movimientos
   lastFormattedRow: 507, // hasta aquí llega el formato de la tabla
-  // A fecha | B descripción | C ingreso | D egreso | E cuenta | F entre mis cuentas (+ entra, - sale) | G saldo (fórmula)
-  rows: "'Caja'!A8:F",
-  dataColumns: 6, // A..F se escriben y ordenan; G es fórmula
-  formatColumns: 7,
+  // A fecha | B descripción | C ingreso | D egreso | E cuenta | F entre mis cuentas (+ entra, - sale)
+  // G estado (Provisorio / Confirmado) | H id (número de operación o correo) | I saldo (fórmula)
+  rows: "'Caja'!A8:H",
+  dataColumns: 8, // A..H se escriben y ordenan; I es fórmula
+  formatColumns: 9,
 };
+
+export const STATUS = { provisional: 'Provisorio', confirmed: 'Confirmado' } as const;
+/** Días que puede tardar el banco en asentar un movimiento en la cartola. */
+export const RECONCILE_DAYS = 3;
+/** Después de esto, un provisorio que no aparece en la cartola se avisa. */
+export const STALE_DAYS = 5;
 
 export const ACCOUNTS = ['Banco de Chile', 'BancoEstado', 'Tenpo'] as const;
 export const DEFAULT_ACCOUNT = 'Banco de Chile';

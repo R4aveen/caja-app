@@ -18,6 +18,11 @@ export interface Pair {
   amount: number;
 }
 
+import { isOwnName } from './email.js';
+import { ACCOUNTS } from './layout.js';
+
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
 const TRANSFER = /traspaso|transferencia|transf\.?\b|\btef\b|envio de dinero|abono de|cargo a/i;
 
 export function ownNames(): string[] {
@@ -30,7 +35,12 @@ export function ownNames(): string[] {
 /** "Traspaso A:Luna Barrientos" es plata a otra persona: nunca se empareja si el nombre no es tuyo. */
 function namedSomeoneElse(description: string, names: string[]) {
   const named = description.toLowerCase().match(/^traspaso (a|de):(.*)$/);
-  return !!named && !names.some((n) => named[2].includes(n));
+  if (!named) return false;
+  const who = named[2].trim();
+  // "Traspaso A:BancoEstado" lo escribe el lector de correos cuando el destino es tuyo
+  if (ACCOUNTS.some((a) => a.toLowerCase() === who)) return false;
+  // "Bastian Pool Rojas" también eres tú: basta con que estén todas las palabras de tu nombre
+  return !names.some((n) => who.includes(n)) && !isOwnName(who, names.map(fold));
 }
 
 const isTransfer = (description: string) => TRANSFER.test(description);

@@ -1,4 +1,3 @@
-import { splitNew } from './cartola.js';
 import {
   KIND_DIRECTION,
   buildDescription,
@@ -9,9 +8,10 @@ import {
   type Kind,
   type Rule,
 } from './format.js';
-import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, SETTINGS, STATS } from './layout.js';
+import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATS, STATUS } from './layout.js';
 import { findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
+import { reconcile } from './reconcile.js';
 import { parseStatement } from './statement.js';
 
 export interface Movement {
@@ -24,6 +24,10 @@ export interface Movement {
   /** Monto de un traspaso entre tus cuentas: positivo si entró a esta cuenta, negativo si salió. */
   internal: number | null;
   category: string;
+  /** Provisorio: vino de un correo o se anotó a mano y todavía no aparece en la cartola. */
+  status: 'provisional' | 'confirmed';
+  /** Número de operación del banco o id del correo; evita anotar dos veces lo mismo. */
+  externalId: string | null;
 }
 
 export interface Settings {
@@ -54,6 +58,8 @@ function toMovements(raw: Cell[][], rules: Rule[]): Movement[] {
       account: str(r[4] ?? null) || DEFAULT_ACCOUNT,
       internal,
       category: internal ? INTERNAL_CATEGORY : categorize(description, ingreso !== null && egreso === null, rules),
+      status: str(r[6] ?? null) === STATUS.provisional ? 'provisional' : 'confirmed',
+      externalId: str(r[7] ?? null) || null,
     });
   });
   return out;
@@ -69,7 +75,7 @@ const settingsFrom = (v: Cell[][]): Settings => ({
   postPaydayDays: num(v[3]?.[0] ?? null) ?? 3,
 });
 
-async function loadCore() {
+export async function loadCore() {
   const [rows, names, patterns, settings] = await batchGet([CAJA.rows, STATS.categoryNames, STATS.categoryRules, SETTINGS.range]);
   const rules = rulesFrom(names, patterns);
   return { movements: toMovements(rows, rules), rules, settings: settingsFrom(settings) };
@@ -294,10 +300,11 @@ function validate(items: unknown): NewMovement[] {
   });
 }
 
-type RowValues = [number, string, number | '', number | '', string, number | ''];
+/** fecha, descripción, ingreso, egreso, cuenta, entre mis cuentas, estado, id */
+export type RowValues = [number, string, number | '', number | '', string, number | '', string, string];
 
 /** Escribe filas al final de la tabla y luego ordena por fecha (ingresos primero dentro del día). */
-async function appendRows(values: RowValues[]) {
+export async function appendRows(values: RowValues[]) {
   const [existing] = await batchGet(["'Caja'!A8:A"]);
   let last = CAJA.firstRow - 1;
   existing.forEach((r, i) => {
@@ -305,20 +312,9 @@ async function appendRows(values: RowValues[]) {
   });
   const start = last + 1;
   const end = start + values.length - 1;
-  await updateValues(`'Caja'!A${start}:F${end}`, values);
+  await updateValues(`'Caja'!A${start}:H${end}`, values);
   const sheetId = await sheetIdOf(CAJA.title);
-  const sortEnd = Math.max(end, CAJA.lastFormattedRow);
-  const requests: unknown[] = [
-    {
-      sortRange: {
-        range: { sheetId, startRowIndex: CAJA.firstRow - 1, endRowIndex: sortEnd, startColumnIndex: 0, endColumnIndex: CAJA.dataColumns },
-        sortSpecs: [
-          { dimensionIndex: 0, sortOrder: 'ASCENDING' },
-          { dimensionIndex: 2, sortOrder: 'DESCENDING' },
-        ],
-      },
-    },
-  ];
+  const requests: unknown[] = [sortRequest(sheetId, end)];
   if (end > CAJA.lastFormattedRow) {
     requests.push({
       copyPaste: {
@@ -330,6 +326,23 @@ async function appendRows(values: RowValues[]) {
   }
   await batchUpdate(requests);
   return { added: values.length };
+}
+
+function sortRequest(sheetId: number, end = 0) {
+  return {
+    sortRange: {
+      range: { sheetId, startRowIndex: CAJA.firstRow - 1, endRowIndex: Math.max(end, CAJA.lastFormattedRow), startColumnIndex: 0, endColumnIndex: CAJA.dataColumns },
+      sortSpecs: [
+        { dimensionIndex: 0, sortOrder: 'ASCENDING' },
+        { dimensionIndex: 2, sortOrder: 'DESCENDING' },
+      ],
+    },
+  };
+}
+
+/** Ordena la tabla por fecha (cuando cambia la fecha de filas que ya estaban). */
+export async function sortCaja() {
+  await batchUpdate([sortRequest(await sheetIdOf(CAJA.title))]);
 }
 
 /** Busca traspasos entre tus cuentas que calcen por fecha y monto, y los pasa a la columna "Entre mis cuentas". */
@@ -355,12 +368,13 @@ export async function addMovements(body: unknown) {
     if (m.kind === 'interno') {
       // un traspaso entre tus cuentas se anota con sus dos patas ya emparejadas
       return [
-        [serial, `Traspaso A:${m.toAccount}`, '', '', m.account!, -m.amount],
-        [serial, `Traspaso De:${m.account}`, '', '', m.toAccount!, m.amount],
+        [serial, `Traspaso A:${m.toAccount}`, '', '', m.account!, -m.amount, STATUS.provisional, ''],
+        [serial, `Traspaso De:${m.account}`, '', '', m.toAccount!, m.amount, STATUS.provisional, ''],
       ];
     }
     const income = KIND_DIRECTION[m.kind] === 'ingreso';
-    return [[serial, buildDescription(m.kind, m.name), income ? m.amount : '', income ? '' : m.amount, m.account!, '']];
+    // lo anotado a mano queda provisorio hasta que aparezca en la cartola
+    return [[serial, buildDescription(m.kind, m.name), income ? m.amount : '', income ? '' : m.amount, m.account!, '', STATUS.provisional, '']];
   });
   const result = await appendRows(rows);
   const pairing = await pairTransfers();
@@ -387,15 +401,17 @@ export async function importStatement(body: unknown) {
     throw new HttpError(422, 'Este archivo es una cartola del Banco de Chile. Elige "Banco de Chile" como cuenta.');
 
   const { movements, rules } = await loadCore();
-  // los duplicados se buscan solo dentro de la misma cuenta; un traspaso interno cuenta con su monto original
+  // se cruza solo dentro de la misma cuenta; un traspaso interno cuenta con su monto original
   const existing = movements
     .filter((m) => m.account === account)
     .map((m) => ({
+      row: m.row,
       serial: isoToSerial(m.date),
-      ingreso: m.ingreso ?? ((m.internal ?? 0) > 0 ? m.internal : null),
-      egreso: m.egreso ?? ((m.internal ?? 0) < 0 ? -m.internal! : null),
+      signed: (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0),
+      provisional: m.status === 'provisional',
     }));
-  const { fresh, duplicates } = splitNew(parsed.rows, existing);
+  const { fresh, duplicates, confirmed } = reconcile(parsed.rows, existing, RECONCILE_DAYS);
+  const byRow = new Map(movements.map((m) => [m.row, m]));
 
   // vista previa de qué movimientos calzarían como traspaso con otra de tus cuentas
   const preview = fresh.map((r, i) => ({ ...r, row: -1 - i, account, internal: null }));
@@ -408,17 +424,34 @@ export async function importStatement(body: unknown) {
 
   let added = 0;
   let paired = 0;
-  if (commit && fresh.length) {
-    const res = await appendRows(fresh.map((r): RowValues => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '']));
-    added = res.added;
-    paired = (await pairTransfers()).paired;
+  if (commit && confirmed.length) {
+    // el provisorio toma la fecha y la descripción que trae el banco
+    await batchUpdateValues(
+      confirmed.flatMap((c) => [
+        { range: `'Caja'!A${c.row}:B${c.row}`, values: [[c.incoming.serial, c.incoming.description]] as Cell[][] },
+        { range: `'Caja'!G${c.row}`, values: [[STATUS.confirmed]] as Cell[][] },
+      ]),
+    );
   }
+  if (commit && fresh.length) {
+    const res = await appendRows(fresh.map((r): RowValues => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '', STATUS.confirmed, '']));
+    added = res.added;
+  } else if (commit && confirmed.some((c) => c.daysOff > 0)) await sortCaja();
+  if (commit && (fresh.length || confirmed.length)) paired = (await pairTransfers()).paired;
+
   return {
     emittedAt: parsed.emittedAt,
     format: parsed.format,
     account,
     total: parsed.rows.length,
     duplicates: duplicates.length,
+    confirmed: confirmed.map((c) => ({
+      date: serialToIso(c.incoming.serial),
+      description: c.incoming.description,
+      amount: Math.abs((c.incoming.ingreso ?? 0) - (c.incoming.egreso ?? 0)),
+      wasDate: byRow.get(c.row)?.date ?? null,
+      wasDescription: byRow.get(c.row)?.description ?? null,
+    })),
     fresh: preview.map((r) => ({
       date: serialToIso(r.serial),
       description: r.description,

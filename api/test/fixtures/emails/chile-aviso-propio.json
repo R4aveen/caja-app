@@ -1,0 +1,7 @@
+{
+ "id": "m-chile-aviso-propio",
+ "from": "serviciodetransferencias@bancochile.cl",
+ "subject": "Aviso de transferencia de fondos",
+ "date": "2026-11-24T10:29:46Z",
+ "body": " Banco de Chile | Mi Banco\n\n| Comprobante de transferencia electrónica de fondos |\n| Estimado(a): Bastian rojas |\n| Te informamos que nuestro(a) cliente Bastian Pool Rojas ha efectuado una transferencia de fondos a tu cuenta con el siguiente detalle: |\n\n| Datos de cuenta |\n| Fecha | 24/11/2026 |\n| Asunto | |\n\n| Datos de destinatario |\n| Nombre y Apellido | Bastian rojas |\n| Rut | 11111111-1 |\n| Email | correo@ejemplo.cl |\n| Banco | Banco Estado |\n| Cuenta destino | Cuenta Vista 00-000-00000-02 |\n\n| Monto | $2.900 |\n\n| Número de comprobante | TEFMBCO2611240729126739931840 |\n\n| Fecha y Hora: martes 24 de noviembre de 2026 07:29 | |\n\n| Si tienes dudas o consultas, puedes llamar a nuestra Banca Telefónica o también, dirigirte a cualquiera de nuestras sucursales. |\n\n| bancochile.cl | @AyudaBancoChile | @bancodechile |"
+}
