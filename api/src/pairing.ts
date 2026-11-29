@@ -45,6 +45,14 @@ function namedSomeoneElse(description: string, names: string[]) {
 
 const isTransfer = (description: string) => TRANSFER.test(description);
 
+/** "Traspaso A:Bastian Rojas", "Traspaso De:Bastian Pool Rojas Lillo", "Traspaso A:BancoEstado" */
+function namedYou(description: string, names: string[]) {
+  const named = description.toLowerCase().match(/^traspaso (a|de):(.*)$/);
+  if (!named) return false;
+  const who = named[2].trim();
+  return ACCOUNTS.some((a) => a.toLowerCase() === who) || isOwnName(who, names.map(fold));
+}
+
 export function findPairs(rows: PairCandidate[], names = ownNames(), maxDays = 1): Pair[] {
   const outs = rows.filter((r) => r.egreso && !r.internal).sort((a, b) => a.serial - b.serial);
   const ins = rows.filter((r) => r.ingreso && !r.internal);
@@ -55,7 +63,9 @@ export function findPairs(rows: PairCandidate[], names = ownNames(), maxDays = 1
     for (const i of ins) {
       if (used.has(i.row) || i.account === o.account || i.ingreso !== o.egreso) continue;
       const gap = i.serial - o.serial;
-      if (gap < 0 || gap > maxDays) continue;
+      // si las dos patas dicen tu nombre, se aceptan hasta 3 días (fin de semana o feriado)
+      const limit = namedYou(o.description, names) && namedYou(i.description, names) ? Math.max(maxDays, 3) : maxDays;
+      if (gap < 0 || gap > limit) continue;
       if (namedSomeoneElse(o.description, names) || namedSomeoneElse(i.description, names)) continue;
       if (!isTransfer(o.description) && !isTransfer(i.description)) continue;
       if (!best || gap < best.serial - o.serial) best = i;

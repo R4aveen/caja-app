@@ -10,6 +10,9 @@
  *   4. Elige la función "instalar" arriba y presiona Ejecutar. Google te pedirá permiso para leer tu Gmail.
  *
  * Desde ahí, cada 5 minutos revisa los correos nuevos y cada mañana pide el resumen del día.
+ * Las cartolas en PDF que mandan el Banco de Chile y BancoEstado se importan solas.
+ *
+ * Para traer las cartolas antiguas (una vez): elige "importarCartolasAntiguas" y presiona Ejecutar.
  */
 
 const QUERY = '(from:bancochile.cl OR from:bancoestado.cl)';
@@ -51,10 +54,15 @@ function revisarCorreos() {
     const after = Math.floor(since / 1000);
 
     const emails = [];
+    const cartolas = [];
     const threads = GmailApp.search(QUERY + ' after:' + after, 0, 100);
     threads.forEach(function (t) {
       t.getMessages().forEach(function (m) {
         if (m.getDate().getTime() < since) return;
+        if (esCartola_(m)) {
+          cartolas.push(m);
+          return;
+        }
         const plain = m.getPlainBody();
         emails.push({
           id: m.getId(),
@@ -80,10 +88,44 @@ function revisarCorreos() {
     const marks = {};
     emails.forEach(function (e) { marks['u:' + e.id] = '1'; });
     if (emails.length) cache.putAll(marks, 21600);
+    cartolas.forEach(function (m) { importarCartola_(m, 'email'); });
     props.setProperty('CAJA_DESDE', String(now));
   } finally {
     lock.releaseLock();
   }
+}
+
+function esCartola_(m) {
+  return /cartola/i.test(m.getSubject()) && pdfDe_(m) !== null;
+}
+
+function pdfDe_(m) {
+  const pdf = m.getAttachments().filter(function (a) { return /\.pdf$/i.test(a.getName()) || a.getContentType() === 'application/pdf'; });
+  return pdf.length ? pdf[0] : null;
+}
+
+/** Manda la cartola a la API. Importar dos veces la misma no duplica nada. */
+function importarCartola_(m, source) {
+  const pdf = pdfDe_(m);
+  try {
+    const r = call_('/import', { fileBase64: Utilities.base64Encode(pdf.getBytes()), commit: true, source: source || 'email' });
+    console.log('Cartola ' + r.account + ' ' + (r.period ? r.period.from + ' a ' + r.period.to : '') + ': nuevos ' + r.added + ', confirmados ' + r.confirmed.length + (r.check ? ', cuadra: ' + r.check.ok : ''));
+  } catch (e) {
+    console.error('No pude importar "' + m.getSubject() + '" del ' + m.getDate() + ': ' + e.message);
+  }
+}
+
+/** Importa las cartolas desde septiembre, de la más antigua a la más nueva. Ejecútala una vez. */
+function importarCartolasAntiguas() {
+  const desde = '2026/09/01';
+  const mensajes = [];
+  GmailApp.search(QUERY + ' subject:cartola has:attachment after:' + desde, 0, 100).forEach(function (t) {
+    t.getMessages().forEach(function (m) { if (esCartola_(m)) mensajes.push(m); });
+  });
+  mensajes.sort(function (a, b) { return a.getDate() - b.getDate(); });
+  console.log('Encontré ' + mensajes.length + ' cartolas.');
+  // 'historial' no manda un Telegram por cada una
+  mensajes.forEach(function (m) { importarCartola_(m, 'historial'); });
 }
 
 /** Manda el resumen de la mañana por Telegram. Corre sola a las 8. */

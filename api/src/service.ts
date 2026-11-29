@@ -12,7 +12,8 @@ import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DA
 import { findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
 import { reconcile } from './reconcile.js';
-import { parseStatement } from './statement.js';
+import { parseStatement, type ParsedStatement } from './statement.js';
+import { clp, notify } from './telegram.js';
 
 export interface Movement {
   row: number;
@@ -386,32 +387,69 @@ export async function addMovements(body: unknown) {
 }
 
 export async function importStatement(body: unknown) {
-  const { fileBase64, commit, account: rawAccount } = (body ?? {}) as { fileBase64?: string; commit?: boolean; account?: string };
+  const { fileBase64, commit, account: rawAccount, source } = (body ?? {}) as {
+    fileBase64?: string;
+    commit?: boolean;
+    account?: string;
+    source?: string;
+  };
   if (!fileBase64) throw new HttpError(400, 'Falta el archivo (fileBase64).');
-  const account = validAccount(rawAccount, 'Importación');
   const buffer = Buffer.from(fileBase64, 'base64');
   if (buffer.length > 4_000_000) throw new HttpError(413, 'El archivo pesa más de 4 MB.');
-  let parsed;
+  let parsed: ParsedStatement;
   try {
-    parsed = parseStatement(buffer);
+    parsed = await parseStatement(buffer);
   } catch (e) {
     throw new HttpError(422, (e as Error).message);
   }
-  if (parsed.format === 'banco-de-chile' && account !== 'Banco de Chile')
-    throw new HttpError(422, 'Este archivo es una cartola del Banco de Chile. Elige "Banco de Chile" como cuenta.');
+  // la cuenta sale del archivo; la que mande la app solo se usa si el archivo no lo dice
+  if (!parsed.account && !rawAccount)
+    throw new HttpError(422, 'No pude saber de qué cuenta es esta cartola. Elige la cuenta y vuelve a intentar.');
+  const account = parsed.account ?? validAccount(rawAccount, 'Importación');
+  const accountDetected = !!parsed.account;
 
   const { movements, rules } = await loadCore();
+  const mine = movements.filter((m) => m.account === account);
   // se cruza solo dentro de la misma cuenta; un traspaso interno cuenta con su monto original
-  const existing = movements
-    .filter((m) => m.account === account)
-    .map((m) => ({
-      row: m.row,
-      serial: isoToSerial(m.date),
-      signed: (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0),
-      provisional: m.status === 'provisional',
-    }));
+  const existing = mine.map((m) => ({
+    row: m.row,
+    serial: isoToSerial(m.date),
+    signed: (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0),
+    provisional: m.status === 'provisional',
+  }));
   const { fresh, duplicates, confirmed } = reconcile(parsed.rows, existing, RECONCILE_DAYS);
   const byRow = new Map(movements.map((m) => [m.row, m]));
+
+  // saldo inicial: si la cartola es la más antigua que tenemos de esta cuenta, su "saldo anterior" entra como punto de partida
+  const openingId = `apertura:${account}`;
+  const openingRow = mine.find((m) => m.externalId === openingId);
+  const fromSerial = parsed.from ? isoToSerial(parsed.from) : null;
+  let opening: { action: 'add' | 'update'; amount: number; date: string } | null = null;
+  if (fromSerial !== null && parsed.opening !== undefined && parsed.opening !== 0) {
+    const earlier = mine.some((m) => m.externalId !== openingId && isoToSerial(m.date) < fromSerial);
+    if (!earlier && !openingRow) opening = { action: 'add', amount: parsed.opening, date: parsed.from! };
+    else if (!earlier && openingRow && fromSerial < isoToSerial(openingRow.date))
+      opening = { action: 'update', amount: parsed.opening, date: parsed.from! };
+  }
+
+  // ¿cuadra con el saldo del banco? se calcula como quedaría la cuenta al final del período
+  let check: { bank: number; sheet: number; ok: boolean } | null = null;
+  const notInStatement: Movement[] = [];
+  if (parsed.to && parsed.closing !== undefined && fromSerial !== null) {
+    const toSerial = isoToSerial(parsed.to);
+    const confirmedSerial = new Map(confirmed.map((c) => [c.row, c.incoming.serial]));
+    const signed = (m: Movement) => (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0);
+    let sheet = 0;
+    for (const m of mine) {
+      if (opening?.action === 'update' && m.row === openingRow?.row) continue;
+      const serial = confirmedSerial.get(m.row) ?? isoToSerial(m.date);
+      if (serial <= toSerial) sheet += signed(m);
+      if (m.status === 'provisional' && !confirmedSerial.has(m.row) && serial >= fromSerial && serial <= toSerial) notInStatement.push(m);
+    }
+    for (const r of fresh) if (r.serial <= toSerial) sheet += (r.ingreso ?? 0) - (r.egreso ?? 0);
+    if (opening) sheet += opening.amount;
+    check = { bank: parsed.closing, sheet, ok: sheet === parsed.closing };
+  }
 
   // vista previa de qué movimientos calzarían como traspaso con otra de tus cuentas
   const preview = fresh.map((r, i) => ({ ...r, row: -1 - i, account, internal: null }));
@@ -424,27 +462,39 @@ export async function importStatement(body: unknown) {
 
   let added = 0;
   let paired = 0;
-  if (commit && confirmed.length) {
-    // el provisorio toma la fecha y la descripción que trae el banco
-    await batchUpdateValues(
-      confirmed.flatMap((c) => [
-        { range: `'Caja'!A${c.row}:B${c.row}`, values: [[c.incoming.serial, c.incoming.description]] as Cell[][] },
-        { range: `'Caja'!G${c.row}`, values: [[STATUS.confirmed]] as Cell[][] },
-      ]),
-    );
-  }
-  if (commit && fresh.length) {
-    const res = await appendRows(fresh.map((r): RowValues => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '', STATUS.confirmed, '']));
-    added = res.added;
-  } else if (commit && confirmed.some((c) => c.daysOff > 0)) await sortCaja();
-  if (commit && (fresh.length || confirmed.length)) paired = (await pairTransfers()).paired;
+  if (commit) {
+    const updates = confirmed.flatMap((c) => [
+      // el provisorio toma la fecha y la descripción que trae el banco
+      { range: `'Caja'!A${c.row}:B${c.row}`, values: [[c.incoming.serial, c.incoming.description]] as Cell[][] },
+      { range: `'Caja'!G${c.row}`, values: [[STATUS.confirmed]] as Cell[][] },
+    ]);
+    if (opening?.action === 'update' && openingRow)
+      updates.push({
+        range: `'Caja'!A${openingRow.row}:F${openingRow.row}`,
+        values: [[isoToSerial(opening.date), `Saldo inicial ${account}`, '', '', account, opening.amount]],
+      });
+    if (updates.length) await batchUpdateValues(updates);
 
-  return {
+    const rows: RowValues[] = fresh.map((r) => [r.serial, r.description, r.ingreso ?? '', r.egreso ?? '', account, '', STATUS.confirmed, '']);
+    // el saldo inicial va en "Entre mis cuentas": suma al saldo pero no cuenta como ingreso del mes
+    if (opening?.action === 'add')
+      rows.unshift([isoToSerial(opening.date), `Saldo inicial ${account}`, '', '', account, opening.amount, STATUS.confirmed, openingId]);
+    if (rows.length) added = (await appendRows(rows)).added - (opening?.action === 'add' ? 1 : 0);
+    else if (confirmed.some((c) => c.daysOff > 0) || opening?.action === 'update') await sortCaja();
+    if (fresh.length || confirmed.length) paired = (await pairTransfers()).paired;
+  }
+
+  const result = {
     emittedAt: parsed.emittedAt,
     format: parsed.format,
     account,
+    accountDetected,
+    period: parsed.from && parsed.to ? { from: parsed.from, to: parsed.to } : null,
     total: parsed.rows.length,
     duplicates: duplicates.length,
+    opening,
+    check,
+    notInStatement: notInStatement.map((m) => ({ date: m.date, description: m.description, amount: Math.abs((m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0)) })),
     confirmed: confirmed.map((c) => ({
       date: serialToIso(c.incoming.serial),
       description: c.incoming.description,
@@ -465,6 +515,48 @@ export async function importStatement(body: unknown) {
     added,
     paired,
   };
+  if (commit && source === 'email') await notify(importSummary(result)).catch((e) => console.error('aviso', e));
+  return result;
+}
+
+type ImportResult = {
+  account: string;
+  period: { from: string; to: string } | null;
+  total: number;
+  duplicates: number;
+  added: number;
+  paired: number;
+  confirmed: unknown[];
+  opening: { action: 'add' | 'update'; amount: number } | null;
+  check: { bank: number; sheet: number; ok: boolean } | null;
+  notInStatement: { date: string; description: string; amount: number }[];
+};
+
+const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
+/** Resumen corto de una cartola importada, para Telegram. */
+export function importSummary(r: ImportResult) {
+  const lines = [`Importé la cartola de ${r.account}${r.period ? ` (${dm(r.period.from)} al ${dm(r.period.to)})` : ''}.`];
+  if (!r.added && !r.confirmed.length && !r.opening) lines.push(`Ya tenía sus ${r.total} movimientos, no cambió nada.`);
+  else {
+    const parts = [
+      r.added && `${r.added} nuevo${r.added === 1 ? '' : 's'}`,
+      r.confirmed.length && `${r.confirmed.length} confirmado${r.confirmed.length === 1 ? '' : 's'}`,
+      r.duplicates && `${r.duplicates} ya estaba${r.duplicates === 1 ? '' : 'n'}`,
+    ].filter(Boolean);
+    lines.push(`${r.total} movimientos: ${parts.join(', ')}.`);
+  }
+  if (r.paired) lines.push(`${r.paired} traspaso${r.paired === 1 ? '' : 's'} entre tus cuentas emparejado${r.paired === 1 ? '' : 's'}.`);
+  if (r.opening) lines.push(`Saldo inicial de ${r.account}: ${clp(r.opening.amount)}.`);
+  if (r.check)
+    lines.push(
+      r.check.ok
+        ? `El saldo cuadra con el banco: ${clp(r.check.bank)}.`
+        : `Ojo: el banco dice ${clp(r.check.bank)} y la planilla ${clp(r.check.sheet)} (diferencia ${clp(r.check.sheet - r.check.bank)}). Puede faltar una cartola anterior.`,
+    );
+  if (r.notInStatement.length)
+    lines.push(`No aparecen en la cartola: ${r.notInStatement.map((m) => `${m.description} ${clp(m.amount)}`).join(', ')}.`);
+  return lines.join('\n');
 }
 
 export async function updateSettings(body: unknown) {
