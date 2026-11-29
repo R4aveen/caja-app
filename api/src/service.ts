@@ -11,7 +11,7 @@ import {
 import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATEMENT_REF, STATS, STATUS, TAGS } from './layout.js';
 import { TAG_KINDS, analyzePeople, effectiveOf, tagsFrom, type PeopleAnalysis, type Tag, type TagKind } from './people.js';
 import { OWN_UNTRACKED, findPairs } from './pairing.js';
-import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
+import { HttpError, batchGet, batchUpdate, batchUpdateValues, ensureRows, sheetInfo, updateValues, type Cell } from './sheets.js';
 import { reconcile } from './reconcile.js';
 import { commissions, findDoubleCharges, findSubscriptions, merchantKey } from './insights.js';
 import { ADJUST_PREFIX, parseAdjustment, planAdjustment, refreshAdjustments } from './adjust.js';
@@ -358,9 +358,10 @@ export async function appendRows(values: RowValues[], knownLast?: number) {
   }
   const start = last + 1;
   const end = start + values.length - 1;
+  // Google no agrega filas solo: si la tabla llega al final de la pestaña, se agregan antes de escribir
+  const { sheetId, rowCount } = await ensureRows(CAJA.title, end);
   await updateValues(`'Caja'!A${start}:H${end}`, values);
-  const sheetId = await sheetIdOf(CAJA.title);
-  const requests: unknown[] = [sortRequest(sheetId, end)];
+  const requests: unknown[] = [sortRequest(sheetId, rowCount)];
   if (end > CAJA.lastFormattedRow) {
     requests.push({
       copyPaste: {
@@ -374,7 +375,8 @@ export async function appendRows(values: RowValues[], knownLast?: number) {
   return { added: values.length };
 }
 
-function sortRequest(sheetId: number, end = 0) {
+/** Ordena toda la tabla, hasta la última fila de la pestaña. */
+function sortRequest(sheetId: number, end: number) {
   return {
     sortRange: {
       range: { sheetId, startRowIndex: CAJA.firstRow - 1, endRowIndex: Math.max(end, CAJA.lastFormattedRow), startColumnIndex: 0, endColumnIndex: CAJA.dataColumns },
@@ -388,7 +390,8 @@ function sortRequest(sheetId: number, end = 0) {
 
 /** Ordena la tabla por fecha (cuando cambia la fecha de filas que ya estaban). */
 export async function sortCaja() {
-  await batchUpdate([sortRequest(await sheetIdOf(CAJA.title))]);
+  const { sheetId, rowCount } = await sheetInfo(CAJA.title);
+  await batchUpdate([sortRequest(sheetId, rowCount)]);
 }
 
 /** Busca traspasos entre tus cuentas que calcen por fecha y monto, y los pasa a la columna "Entre mis cuentas". */

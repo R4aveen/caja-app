@@ -29,6 +29,8 @@ vi.mock('../src/sheets.js', () => ({
   batchUpdateValues: vi.fn(async (data: { range: string; values: unknown[][] }[]) => { data.forEach((d) => writes.push(d)); }),
   batchUpdate: vi.fn(async (req: unknown[]) => { batches.push(req); }),
   sheetIdOf: vi.fn(async () => 2018730875),
+  sheetInfo: vi.fn(async () => ({ sheetId: 2018730875, rowCount: 5000 })),
+  ensureRows: vi.fn(async () => ({ sheetId: 2018730875, rowCount: 5000 })),
 }));
 
 const { addMovements, getDashboard, importStatement, listMovements, saveFixed } = await import('../src/service.js');

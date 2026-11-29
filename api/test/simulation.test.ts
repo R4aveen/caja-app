@@ -10,6 +10,7 @@ import { isoToSerial } from '../src/format.js';
 type Cell = string | number | boolean | null;
 let caja: Cell[][] = []; // índice 0 = fila 8
 let tags: Cell[][] = []; // índice 0 = fila 2
+let gridRows = 1000; // como Google: escribir más abajo de la última fila es un error
 
 const COLS = 'ABCDEFGH';
 function write(range: string, values: Cell[][]) {
@@ -18,6 +19,8 @@ function write(range: string, values: Cell[][]) {
   const [, tab, c1, r1] = m;
   const grid = tab === 'Caja' ? caja : tags;
   const first = tab === 'Caja' ? 8 : 2;
+  const lastRow = Number(r1) + values.length - 1;
+  if (tab === 'Caja' && lastRow > gridRows) throw new Error(`Range (Caja!A${r1}) exceeds grid limits. Max rows: ${gridRows}`);
   values.forEach((row, i) => {
     const r = Number(r1) - first + i;
     while (grid.length <= r) grid.push([]);
@@ -59,6 +62,11 @@ vi.mock('../src/sheets.js', () => ({
     });
   }),
   sheetIdOf: vi.fn(async () => 1),
+  sheetInfo: vi.fn(async () => ({ sheetId: 1, rowCount: gridRows })),
+  ensureRows: vi.fn(async (_t: string, rows: number) => {
+    if (rows > gridRows) gridRows = rows + 1000;
+    return { sheetId: 1, rowCount: gridRows };
+  }),
 }));
 vi.mock('../src/telegram.js', async (orig) => ({ ...(await orig<typeof import('../src/telegram.js')>()), notify: vi.fn(async () => {}) }));
 
@@ -121,7 +129,19 @@ const be2 = () => bePdf('2026-11-02', '2026-11-16', closingOf(50000, BE1), BE2);
 beforeEach(() => {
   caja = [];
   tags = [];
+  gridRows = 1000;
   files.clear();
+});
+
+describe('planilla llena', () => {
+  it('cuando la tabla llega a la última fila, se agregan filas antes de escribir', async () => {
+    gridRows = 12; // la tabla empieza en la fila 8: caben 5 movimientos
+    const list: R[] = Array.from({ length: 9 }, (_, i) => [`2026-11-${String(i + 1).padStart(2, '0')}`, `Pago:x${i}`, null, 1000 + i]);
+    const r = await commit(file(generic('Tenpo', list)));
+    expect(r.added).toBe(9);
+    expect(gridRows).toBeGreaterThan(16);
+    expect((await state()).count).toBe(9);
+  });
 });
 
 describe('la misma cartola dos veces no duplica nada', () => {

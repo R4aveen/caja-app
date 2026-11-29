@@ -33,6 +33,8 @@ vi.mock('../src/sheets.js', () => ({
   batchUpdateValues: vi.fn(async (data: { range: string; values: unknown[][] }[]) => { data.forEach((d) => writes.push(d)); }),
   batchUpdate: vi.fn(async () => {}),
   sheetIdOf: vi.fn(async () => 1),
+  sheetInfo: vi.fn(async () => ({ sheetId: 1, rowCount: 5000 })),
+  ensureRows: vi.fn(async () => ({ sheetId: 1, rowCount: 5000 })),
 }));
 vi.mock('../src/telegram.js', async (orig) => ({
   ...(await orig<typeof import('../src/telegram.js')>()),

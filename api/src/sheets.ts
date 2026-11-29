@@ -86,19 +86,34 @@ export async function batchUpdate(requests: unknown[]) {
   return call(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests }) });
 }
 
-let sheetIds: Record<string, number> | null = null;
+let sheets: Record<string, { sheetId: number; rowCount: number }> | null = null;
+
+/** Id y cantidad de filas de una pestaña (Google no agrega filas solo cuando se escribe por la API). */
+export async function sheetInfo(title: string): Promise<{ sheetId: number; rowCount: number }> {
+  if (process.env.CAJA_DEMO_FIXTURE) return { sheetId: 0, rowCount: 100_000 };
+  if (!sheets) {
+    const data = await call<{ sheets: { properties: { title: string; sheetId: number; gridProperties?: { rowCount?: number } } }[] }>(
+      '?fields=sheets.properties.title,sheets.properties.sheetId,sheets.properties.gridProperties.rowCount',
+    );
+    sheets = Object.fromEntries(data.sheets.map((s) => [s.properties.title, { sheetId: s.properties.sheetId, rowCount: s.properties.gridProperties?.rowCount ?? 1000 }]));
+  }
+  const info = sheets[title];
+  if (!info) throw new HttpError(500, `La planilla no tiene la pestaña "${title}".`);
+  return info;
+}
 
 export async function sheetIdOf(title: string): Promise<number> {
-  if (process.env.CAJA_DEMO_FIXTURE) return 0;
-  if (!sheetIds) {
-    const data = await call<{ sheets: { properties: { title: string; sheetId: number } }[] }>(
-      '?fields=sheets.properties.title,sheets.properties.sheetId',
-    );
-    sheetIds = Object.fromEntries(data.sheets.map((s) => [s.properties.title, s.properties.sheetId]));
-  }
-  const id = sheetIds[title];
-  if (id === undefined) throw new HttpError(500, `La planilla no tiene la pestaña "${title}".`);
-  return id;
+  return (await sheetInfo(title)).sheetId;
+}
+
+/** Se asegura de que la pestaña tenga al menos `rows` filas; si no, agrega con holgura. */
+export async function ensureRows(title: string, rows: number) {
+  const info = await sheetInfo(title);
+  if (rows <= info.rowCount) return info;
+  const add = rows - info.rowCount + 1000;
+  await batchUpdate([{ appendDimension: { sheetId: info.sheetId, dimension: 'ROWS', length: add } }]);
+  info.rowCount += add;
+  return info;
 }
 
 // --- Modo demo: lee una copia local de la planilla (solo desarrollo, nunca en Vercel) ---
