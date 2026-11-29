@@ -139,6 +139,40 @@ export interface ImportResult {
 
 export const ACCOUNTS = ['Banco de Chile', 'BancoEstado', 'Tenpo'];
 
+/** Resultado de una cartola que importó el script de Gmail. */
+export interface StatementRun {
+  subject: string;
+  date: string;
+  ok: boolean;
+  error?: string;
+  account?: string;
+  period?: { from: string; to: string } | null;
+  added?: number;
+  confirmed?: number;
+  paired?: number;
+  check?: { bank: number; sheet: number; ok: boolean } | null;
+}
+
+export interface EmailRun {
+  at?: number;
+  ok: boolean;
+  busy?: boolean;
+  error?: string;
+  emails?: { received: number; added: number; linked: number; existing: number; ignored: number; unrecognized: number };
+  statements?: StatementRun[];
+}
+
+export interface GmailStatus {
+  /** última revisión de correos (ms) */
+  lastCheck: number | null;
+  revisar: EmailRun | null;
+  cartolas: (EmailRun & { desde?: string }) | null;
+  /** funciones que tienen disparador: revisarCorreos y resumenDiario si está instalado */
+  triggers: string[];
+}
+
+export type GmailAction = 'revisar' | 'revisar30' | 'cartolas';
+
 export interface NewMovement {
   date: string;
   kind: Kind | 'interno';
@@ -211,6 +245,10 @@ export const api = {
     request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account, commit: true }) }),
   saveFixed: (items: FixedExpense[]) => request<FixedSummary>('/fixed', { method: 'PUT', body: JSON.stringify({ items }) }),
   settings: (s: Partial<Settings>) => request<{ settings: Settings }>('/settings', { method: 'PUT', body: JSON.stringify(s) }),
-  pair: () => request<{ paired: number }>('/pair', { method: 'POST' }),
+  pair: () => request<{ paired: number; savings?: number }>('/pair', { method: 'POST' }),
+  // el script de Gmail corre en tu cuenta de Google; la API le pasa la orden
+  gmailStatus: () => request<GmailStatus>('/gmail/status'),
+  gmail: (action: GmailAction, desde?: string) =>
+    request<EmailRun & { desde?: string }>('/gmail', { method: 'POST', body: JSON.stringify({ action, desde }) }),
   test: (conn: Connection) => request<Dashboard>('/dashboard', {}, conn),
 };

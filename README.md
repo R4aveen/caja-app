@@ -106,6 +106,8 @@ Todos piden el header `x-api-key`, salvo `/api/health`.
 | `POST /api/ingest/email` | `{ emails: [{ id, from, subject, date, body \| html }], alreadySeen? }`; lo usa el script de Gmail |
 | `POST /api/digest` | Manda el resumen del día por Telegram |
 | `GET /api/pending` | Movimientos provisorios y los que llevan más de 5 días sin aparecer en la cartola |
+| `GET /api/gmail/status` | Última revisión de correos y cartolas del script de Gmail |
+| `POST /api/gmail` | `{ action: 'revisar' \| 'revisar30' \| 'cartolas', desde? }`: le pide al script de Gmail que revise correos o traiga cartolas |
 | `POST /api/telegram/setup` | Registra el webhook del bot (una vez) |
 | `POST /api/telegram` | Lo llama Telegram; pide el header de secreto del webhook, no la `x-api-key` |
 
@@ -155,7 +157,27 @@ Para abrir los PDF agrega en Vercel `CARTOLA_PDF_PASSWORD` con los 4 últimos d�
    - `TELEGRAM_CHAT_ID`: déjalo vacío por ahora.
    Vuelve a desplegar.
 3. **Conectar el bot:** `curl -X POST https://TU-API.vercel.app/api/telegram/setup -H "x-api-key: TU_CLAVE"`. Escríbele cualquier cosa al bot: te responde con tu chat id. Ponlo en `TELEGRAM_CHAT_ID` y despliega otra vez.
-4. **Script de Gmail.** Entra a [script.google.com](https://script.google.com) con tu cuenta de Gmail, crea un proyecto, pega `api/scripts/gmail-ingest.gs` y sigue las instrucciones del comienzo del archivo (dos propiedades y ejecutar `instalar`). Corre dentro de tu cuenta de Google: no hay que publicar ninguna app ni renovar permisos.
+4. **Script de Gmail.** Vive en la carpeta `gmail/` y se sube solo desde GitHub (ver abajo). En script.google.com solo se configuran las dos propiedades (`CAJA_API_URL`, `CAJA_API_KEY`) y se ejecuta `instalar` una vez. Corre dentro de tu cuenta de Google.
+
+### Script de Gmail sincronizado con GitHub
+
+Cada push a `main` que cambie `gmail/` corre la Action **Script de Gmail**: sube el código con [clasp](https://github.com/google/clasp) y actualiza la aplicación web, que mantiene la misma URL. Nunca más se pega a mano.
+
+Una sola vez:
+
+1. Activa la API de Apps Script en <https://script.google.com/home/usersettings>.
+2. En tu computador: `npm exec --yes -- @google/clasp@3.4.1 login` (abre el navegador; entra con la cuenta del Gmail del banco). Queda un archivo `~/.clasprc.json`.
+3. En la carpeta del repo:
+   ```
+   gh secret set CLASPRC_JSON < ~/.clasprc.json
+   gh secret set APPS_SCRIPT_ID      # pega el ID: script.google.com > Configuración del proyecto > ID de la secuencia de comandos
+   gh workflow run "Script de Gmail"
+   ```
+   La primera corrida reemplaza el `Código.gs` que pegaste por `caja.gs`. Las propiedades y los disparadores se mantienen.
+4. En script.google.com: **Implementar > Nueva implementación**, tipo **Aplicación web**, ejecutar como **Yo**, acceso **Cualquier persona**. Solo responde a quien mande tu `APP_API_KEY`.
+5. Copia la URL de la aplicación web a `GMAIL_SCRIPT_URL` en Vercel (proyecto de la API) y haz Redeploy. Copia el ID de implementación: `gh secret set APPS_SCRIPT_DEPLOYMENT_ID`.
+
+Desde ahí, en la app (Ajustes > Lo que entra solo) ves cuándo fue la última revisión y tienes los botones **Revisar correos ahora**, **Releer los últimos 30 días** y **Traer cartolas desde septiembre**. La API los pasa al script con `POST /api/gmail { action }` y `GET /api/gmail/status`.
 
 La primera vez trae los avisos de los últimos 3 días. Lo de BancoEstado aparece desde ese momento: para que su saldo calce, importa una vez su cartola o anota su saldo inicial como un ingreso.
 

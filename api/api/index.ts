@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../src/sheets.js';
 import { ingestEmails, morningDigest, pending, telegramUpdate } from '../src/automation.js';
 import { telegram } from '../src/telegram.js';
+import { GMAIL_ACTIONS, runGmail, type GmailAction } from '../src/gmail.js';
 import { addMovements, getDashboard, importStatement, listMovements, pairTransfers, saveFixed, updateSettings } from '../src/service.js';
 
 const CORS = {
@@ -68,6 +69,12 @@ async function route(request: Request): Promise<Response> {
   if (path === '/fixed' && method === 'PUT') return json(await saveFixed(await body()));
   if (path === '/ingest/email' && method === 'POST') return json(await ingestEmails(await body()));
   if (path === '/digest' && method === 'POST') return json(await morningDigest());
+  if (path === '/gmail/status' && method === 'GET') return json(await runGmail('estado'));
+  if (path === '/gmail' && method === 'POST') {
+    const b = (await body()) as { action?: string; desde?: string };
+    if (!GMAIL_ACTIONS.includes(b.action as GmailAction)) throw new HttpError(400, `Acción desconocida. Usa: ${GMAIL_ACTIONS.join(', ')}.`);
+    return json(await runGmail(b.action as GmailAction, b.desde));
+  }
   if (path === '/pending' && method === 'GET') return json(await pending());
   if (path === '/telegram/setup' && method === 'POST') {
     const secret = process.env.TELEGRAM_WEBHOOK_SECRET;

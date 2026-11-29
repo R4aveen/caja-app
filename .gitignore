@@ -16,3 +16,5 @@ credenciales*.json
 app/ios/
 app/android/
 app/expo-env.d.ts
+.clasp.json
+.clasprc.json

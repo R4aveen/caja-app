@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Choice, Field, Group, Notice, PageTitle, Rule, Screen, Section, T, TextLink, Toggle } from '@/components/ui';
 import { router } from 'expo-router';
-import { ACCOUNTS, api, clearConnection, loadConnection, loadName, saveConnection, saveName, type Settings } from '@/lib/api';
+import { ACCOUNTS, api, clearConnection, type EmailRun, type GmailAction, loadConnection, loadName, saveConnection, saveName, type Settings } from '@/lib/api';
 import { money } from '@/lib/format';
 import { setPrefs, usePrefs } from '@/lib/prefs';
 import { useDashboard, useSaveSettings } from '@/lib/queries';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { space } from '@/lib/theme';
 
 export default function SettingsScreen() {
@@ -128,15 +128,85 @@ function Preferences() {
 }
 
 function Automatic() {
+  const qc = useQueryClient();
+  const status = useQuery({ queryKey: ['gmail'], queryFn: api.gmailStatus, staleTime: 30_000, retry: false });
+  const run = useMutation({
+    mutationFn: (v: { action: GmailAction; desde?: string }) => api.gmail(v.action, v.desde),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  const busy = run.isPending ? run.variables?.action : null;
+  const s = status.data;
+  const installed = !!s?.triggers.includes('revisarCorreos');
+
   return (
     <Section title="Lo que entra solo" action={<TextLink label="Por confirmar" onPress={() => router.push('/por-confirmar')} />}>
       <Group style={{ paddingVertical: space.md, gap: space.md }}>
-        <T v="label">Los avisos por correo del Banco de Chile y BancoEstado se anotan solos, como provisorios, si tienes instalado el Apps Script.</T>
-        <T v="label">Las cartolas del Banco de Chile y BancoEstado que llegan a tu correo se importan solas: confirman lo provisorio, emparejan los traspasos y te avisan si el saldo cuadra con el banco. Tenpo entra solo con la cartola que importes tú.</T>
+        <T v="label">Los avisos por correo del Banco de Chile y BancoEstado se anotan solos como provisorios, y las cartolas que llegan al correo se importan solas: confirman lo provisorio, emparejan los traspasos y te avisan si el saldo cuadra con el banco. Tenpo entra solo con la cartola que importes tú.</T>
         <T v="label">Si configuraste el bot de Telegram, avisa cada gasto y manda un resumen a las 8. Responde /hoy, /gasto y /pendientes.</T>
       </Group>
+
+      {status.isError ? (
+        <Notice tone="info" title="El script de Gmail no responde" body={status.error.message} />
+      ) : s ? (
+        <T v="label">
+          {installed ? 'Revisa tus correos cada 5 minutos.' : 'El script no tiene la revisión automática instalada: ejecuta "instalar" una vez en script.google.com.'}
+          {s.lastCheck ? ` Última revisión ${ago(s.lastCheck)}.` : ''}
+          {s.revisar?.at && s.revisar.emails?.added ? ` La última vez que llegó algo (${ago(s.revisar.at)}) anotó ${s.revisar.emails.added}.` : ''}
+        </T>
+      ) : null}
+
+      {run.error ? <Notice tone="short" title="No se pudo" body={run.error.message} /> : null}
+      {run.data ? <RunResult r={run.data} /> : null}
+
+      <Button label="Revisar correos ahora" kind="quiet" onPress={() => run.mutate({ action: 'revisar' })} loading={busy === 'revisar'} />
+      <Button
+        label="Releer los últimos 30 días"
+        kind="quiet"
+        onPress={() => run.mutate({ action: 'revisar30' })}
+        loading={busy === 'revisar30'}
+      />
+      <T v="small">Completa traspasos o avisos que se hayan saltado. No duplica nada.</T>
+      <Button
+        label="Traer cartolas desde septiembre"
+        kind="quiet"
+        onPress={() => run.mutate({ action: 'cartolas', desde: '2026/09/01' })}
+        loading={busy === 'cartolas'}
+      />
+      <T v="small">Busca en tu correo todas las cartolas del Chile y BancoEstado y las importa de la más antigua a la más nueva. Puede tardar un par de minutos.</T>
     </Section>
   );
+}
+
+function RunResult({ r }: { r: EmailRun }) {
+  if (r.busy) return <Notice tone="info" title="Ya hay una revisión corriendo" body="Intenta de nuevo en un minuto." />;
+  const e = r.emails;
+  const st = r.statements ?? [];
+  const bad = st.filter((x) => !x.ok || (x.check && !x.check.ok));
+  const lines = [
+    e ? `${e.received} correos: ${e.added} nuevos, ${e.linked} enlazados, ${e.existing} ya estaban.` : '',
+    st.length ? `${st.length} ${st.length === 1 ? 'cartola' : 'cartolas'}: ${st.filter((x) => x.check?.ok).length} cuadran con el banco.` : '',
+    ...bad.map((x) =>
+      x.ok
+        ? `${x.account} ${x.period ? `${x.period.from.slice(8)}/${x.period.from.slice(5, 7)} al ${x.period.to.slice(8)}/${x.period.to.slice(5, 7)}` : ''}: no cuadra por ${money(Math.abs((x.check?.sheet ?? 0) - (x.check?.bank ?? 0)))}.`
+        : `${x.subject}: ${x.error}`,
+    ),
+  ].filter(Boolean);
+  return (
+    <Notice
+      tone={bad.length ? 'short' : 'enough'}
+      title={bad.length ? 'Listo, pero hay cosas que revisar' : 'Listo'}
+      body={lines.join('\n') || 'No había nada nuevo.'}
+    />
+  );
+}
+
+/** "hace 3 min", "hace 2 h" */
+function ago(ms: number) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60_000));
+  if (min < 1) return 'recién';
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  return h < 24 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
 }
 
 function Transfers() {
@@ -146,7 +216,13 @@ function Transfers() {
     <Section title="Traspasos entre mis cuentas">
       <T v="label">Busca en la planilla salidas y entradas que calzan entre tus cuentas, para que no cuenten como gasto ni ingreso. Ya se hace solo al anotar, importar o llegar un correo. Modifica la planilla.</T>
       {pair.error ? <Notice tone="short" title="No se pudo emparejar" body={pair.error.message} /> : null}
-      {pair.data ? <Notice tone="enough" title={pair.data.paired ? `Traspasos emparejados: ${pair.data.paired}` : 'No había traspasos por emparejar'} /> : null}
+      {pair.data ? (
+        <Notice
+          tone="enough"
+          title={pair.data.paired || pair.data.savings ? `Traspasos emparejados: ${pair.data.paired}` : 'No había traspasos por emparejar'}
+          body={pair.data.savings ? `Además ${pair.data.savings} con tu cuenta de ahorro quedaron como "entre mis cuentas".` : undefined}
+        />
+      ) : null}
       <Button label="Emparejar traspasos" kind="quiet" onPress={() => pair.mutate()} loading={pair.isPending} />
     </Section>
   );

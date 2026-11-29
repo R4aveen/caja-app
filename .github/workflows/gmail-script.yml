@@ -1,0 +1,45 @@
+# Sube el script de Gmail (carpeta gmail/) a script.google.com en cada push a main que lo cambie,
+# y actualiza la aplicación web para que la app use la versión nueva sin cambiar de URL.
+#
+# Secretos del repo (Settings > Secrets and variables > Actions):
+#   CLASPRC_JSON          contenido de ~/.clasprc.json después de "clasp login"
+#   APPS_SCRIPT_ID        ID del proyecto (script.google.com > Configuración del proyecto > ID de la secuencia de comandos)
+#   APPS_SCRIPT_DEPLOYMENT_ID  ID de la implementación de la aplicación web (Implementar > Gestionar implementaciones)
+name: Script de Gmail
+
+on:
+  push:
+    branches: [main]
+    paths: ['gmail/**', '.github/workflows/gmail-script.yml']
+  workflow_dispatch:
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Credenciales de clasp
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$APPS_SCRIPT_ID" ]; then
+            echo "::error::Faltan los secretos CLASPRC_JSON o APPS_SCRIPT_ID. Mira la sección 'Script de Gmail sincronizado con GitHub' del README."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '{"scriptId":"%s","rootDir":"gmail"}' "$APPS_SCRIPT_ID" > .clasp.json
+      - name: Subir el script
+        run: npx --yes @google/clasp@3.4.1 push --force
+      - name: Actualizar la aplicación web
+        env:
+          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID }}
+        run: |
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::warning::Sin APPS_SCRIPT_DEPLOYMENT_ID: el código quedó subido, pero la aplicación web sigue en la versión anterior."
+            exit 0
+          fi
+          npx --yes @google/clasp@3.4.1 update-deployment "$DEPLOYMENT_ID" --description "GitHub ${GITHUB_SHA::7}"
