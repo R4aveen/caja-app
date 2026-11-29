@@ -15,6 +15,8 @@ export interface Movement {
   status?: 'provisional' | 'confirmed';
   /** Con valor: tiene un aviso por correo del banco. */
   externalId?: string | null;
+  /** préstamo, compartido o devolución, si lo marcaste */
+  tag?: { kind: TagKind; person: string; mine: number | null } | null;
 }
 
 export interface Pending {
@@ -62,7 +64,15 @@ export interface Dashboard {
   updatedAt: string;
   lastMovement: string | null;
   saldo: number;
-  accounts?: { name: string; saldo: number; count: number }[];
+  accounts?: {
+    name: string;
+    saldo: number;
+    count: number;
+    /** ajuste por movimientos que faltan, si cuadraste esta cuenta con el banco */
+    adjustment?: { amount: number; date: string; bank: number } | null;
+  }[];
+  /** quién te debe plata (préstamos y compartidos) */
+  people?: { person: string; owed: number }[];
   fixed?: FixedSummary;
   settings: Settings;
   budget: {
@@ -104,6 +114,9 @@ export interface Dashboard {
     saldo: number;
     count: number;
     betweenAccounts?: number;
+    /** préstamos y partes ajenas de lo compartido del mes, y lo que te devolvieron */
+    lent?: number;
+    repaid?: number;
     ants: { count: number; total: number };
     largest: Movement | null;
     daily: number[];
@@ -138,6 +151,43 @@ export interface ImportResult {
 }
 
 export const ACCOUNTS = ['Banco de Chile', 'BancoEstado', 'Tenpo'];
+
+export type TagKind = 'Préstamo' | 'Compartido' | 'Devolución';
+
+export interface Subscription {
+  key: string;
+  name: string;
+  amount: number;
+  previous: number | null;
+  change: number;
+  months: number;
+  lastDate: string;
+  nextDate: string;
+  account: string;
+  inFixed: boolean;
+}
+
+export interface Insights {
+  today: string;
+  subscriptions: Subscription[];
+  monthlySubscriptions: number;
+  doubleCharges: { description: string; amount: number; account: string; dates: string[] }[];
+  commissions: {
+    thisYear: number;
+    last12Months: number;
+    count12: number;
+    byAccount: { account: string; last12Months: number }[];
+    kinds: { name: string; total: number; count: number }[];
+  };
+}
+
+export interface PersonBalance {
+  person: string;
+  owed: number;
+  lent: number;
+  repaid: number;
+  items: { date: string; description: string; amount: number; kind: 'prestado' | 'compartido' | 'devuelto' }[];
+}
 
 /** Resultado de una cartola que importó el script de Gmail. */
 export interface StatementRun {
@@ -252,6 +302,15 @@ export const api = {
   settings: (s: Partial<Settings>) => request<{ settings: Settings }>('/settings', { method: 'PUT', body: JSON.stringify(s) }),
   pair: () => request<{ paired: number; savings?: number }>('/pair', { method: 'POST' }),
   // el script de Gmail corre en tu cuenta de Google; la API le pasa la orden
+  balance: (account: string, balance: number) =>
+    request<{ account: string; date: string; bank: number; sheet: number; adjustment: number }>('/balance', {
+      method: 'POST',
+      body: JSON.stringify({ account, balance }),
+    }),
+  insights: () => request<Insights>('/insights'),
+  people: () => request<{ people: PersonBalance[] }>('/people'),
+  setTag: (v: { row: number; date: string; amount: number; kind: TagKind | null; person?: string; mine?: number }) =>
+    request<{ row: number; id: string | null; kind: TagKind | null }>('/tags', { method: 'PUT', body: JSON.stringify(v) }),
   gmailStatus: () => request<GmailStatus>('/gmail/status'),
   gmail: (action: GmailAction, desde?: string, account?: string) =>
     request<EmailRun & { desde?: string; started?: boolean }>('/gmail', { method: 'POST', body: JSON.stringify({ action, desde, account }) }),

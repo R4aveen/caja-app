@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type FixedExpense, type NewMovement, type Settings } from './api';
+import { api, type FixedExpense, type NewMovement, type Settings, type TagKind } from './api';
 
 export const useDashboard = (month?: string) =>
   useQuery({ queryKey: ['dashboard', month ?? 'actual'], queryFn: () => api.dashboard(month), staleTime: 60_000 });
@@ -33,4 +33,22 @@ export function useSaveSettings() {
 export function useSaveFixed() {
   const refresh = useRefreshAll();
   return useMutation({ mutationFn: (items: FixedExpense[]) => api.saveFixed(items), onSuccess: refresh });
+}
+
+export const useInsights = () => useQuery({ queryKey: ['insights'], queryFn: api.insights, staleTime: 5 * 60_000, retry: false });
+
+export const usePeople = () => useQuery({ queryKey: ['people'], queryFn: api.people, staleTime: 60_000, retry: false });
+
+/** Anota el saldo que ves en el banco: la planilla agrega un ajuste por lo que falta. */
+export function useBankBalance() {
+  const refresh = useRefreshAll();
+  return useMutation({ mutationFn: (v: { account: string; balance: number }) => api.balance(v.account, v.balance), onSuccess: refresh });
+}
+
+export function useSetTag() {
+  const refresh = useRefreshAll();
+  return useMutation({
+    mutationFn: (v: { row: number; date: string; amount: number; kind: TagKind | null; person?: string; mine?: number }) => api.setTag(v),
+    onSuccess: refresh,
+  });
 }

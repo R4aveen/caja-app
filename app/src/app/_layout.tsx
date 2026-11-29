@@ -86,6 +86,17 @@ export default function RootLayout() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="personas"
+          options={{
+            presentation: 'modal',
+            title: 'Te deben',
+            headerTitleStyle: { fontFamily: font.displaySemi, fontSize: 20, color: color.ink },
+            headerTintColor: color.line,
+            headerStyle: { backgroundColor: color.concrete },
+            headerShadowVisible: false,
+          }}
+        />
       </Stack>
       </View>
     </QueryClientProvider>

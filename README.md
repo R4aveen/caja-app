@@ -106,6 +106,10 @@ Todos piden el header `x-api-key`, salvo `/api/health`.
 | `POST /api/ingest/email` | `{ emails: [{ id, from, subject, date, body \| html }], alreadySeen? }`; lo usa el script de Gmail |
 | `POST /api/digest` | Manda el resumen del día por Telegram |
 | `GET /api/pending` | Movimientos provisorios y los que llevan más de 5 días sin aparecer en la cartola |
+| `POST /api/balance` | `{ account, balance }`: el saldo que ves en el banco; agrega un ajuste por lo que falta (se achica con los avisos y se borra con la cartola) |
+| `GET /api/insights` | Suscripciones (alzas, próximo cobro, si están en gastos fijos), cobros dobles y comisiones del último año |
+| `GET /api/people` | Quién te debe: préstamos, compartidos y devoluciones |
+| `PUT /api/tags` | `{ row, date, amount, kind: 'Préstamo' \| 'Compartido' \| 'Devolución' \| null, person?, mine? }`; se guarda en la pestaña Etiquetas |
 | `GET /api/gmail/status` | Última revisión de correos y cartolas del script de Gmail |
 | `POST /api/gmail` | `{ action: 'revisar' \| 'revisar30' \| 'cartolas', desde? }`: le pide al script de Gmail que revise correos o traiga cartolas |
 | `POST /api/telegram/setup` | Registra el webhook del bot (una vez) |
@@ -146,7 +150,7 @@ Se ignoran los pagos rechazados, los pasajes que no se pudieron cobrar, cambios 
 
 Para abrir los PDF agrega en Vercel `CARTOLA_PDF_PASSWORD` con los 4 últimos dígitos de tu RUT (sin dígito verificador). Para traer las cartolas antiguas, en el script ejecuta una vez `importarCartolasAntiguas` (desde septiembre, de la más antigua a la más nueva; repetirla no duplica nada).
 
-**Telegram.** Por cada movimiento nuevo te llega un mensaje con lo que llevas del día y lo que te queda. A las 8 llega el resumen: el diario de hoy, lo de ayer, gastos fijos de los próximos 3 días y provisorios que no aparecen en la cartola hace más de 5 días. Comandos del bot: `/hoy`, `/gasto 4500 almuerzo` (agrega `bancoestado` o `tenpo` al final si no fue con el Chile), `/pendientes`.
+**Telegram.** Por cada movimiento nuevo te llega un mensaje con lo que llevas del día y lo que te queda. A las 8 llega el resumen: el diario de hoy, lo de ayer, gastos fijos de los próximos 3 días y provisorios que no aparecen en la cartola hace más de 5 días. Comandos del bot: `/hoy`, `/gasto 4500 almuerzo` (agrega `bancoestado` o `tenpo` al final si no fue con el Chile), `/pendientes`, `/puedo 45000` (si te alcanza y cómo queda tu diario), `/deben` y `/suscripciones`. El resumen de la mañana también avisa alzas de suscripciones, cobros que vienen sin estar en gastos fijos y posibles cobros dobles; el día de pago resume el ciclo anterior.
 
 ### Ponerlo en marcha
 

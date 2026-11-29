@@ -4,10 +4,10 @@ import { RefreshControl, View } from 'react-native';
 import { MonthSwitcher } from '@/components/metro';
 import { MovementRow } from '@/components/movement-row';
 import { Button, Choice, ErrorState, Field, Group, Loading, PageTitle, Rule, Screen, T } from '@/components/ui';
-import type { Movement } from '@/lib/api';
+import type { Movement, TagKind } from '@/lib/api';
 import { capitalize, displayName, isProvisional, longDate, money, originOf, repeatParams } from '@/lib/format';
 import { exportCsv } from '@/lib/export';
-import { useDashboard, useMovements } from '@/lib/queries';
+import { useDashboard, useMovements, useSetTag } from '@/lib/queries';
 import { color, font, space } from '@/lib/theme';
 
 type Filter = 'todos' | 'gastos' | 'ingresos' | 'internos';
@@ -123,7 +123,72 @@ function Detail({ m }: { m: Movement }) {
       <T v="small">
         {isProvisional(m) ? 'Provisorio' : 'Confirmado'}. {originOf(m)}.
       </T>
+      {m.tag ? (
+        <T v="small">
+          {m.tag.kind}
+          {m.tag.person ? ` con ${m.tag.person}` : ''}
+          {m.tag.kind === 'Compartido' && m.tag.mine !== null ? `, tu parte ${money(m.tag.mine)}` : ''}.
+        </T>
+      ) : null}
       {!m.internal && <Button label="Repetir con fecha de hoy" kind="quiet" onPress={repeat} />}
+      {!m.internal && <TagEditor key={m.tag?.kind ?? 'none'} m={m} />}
     </View>
   );
 }
+
+type TagChoice = 'normal' | TagKind;
+
+/** Préstamo y compartido para lo que sale; devolución para lo que entra. */
+function TagEditor({ m }: { m: Movement }) {
+  const save = useSetTag();
+  const out = !!m.egreso;
+  const amount = (m.egreso ?? m.ingreso ?? 0) as number;
+  const [kind, setKind] = useState<TagChoice>(m.tag?.kind ?? 'normal');
+  const [person, setPerson] = useState(m.tag?.person ?? counterpartOf(m.description));
+  const [mine, setMine] = useState(m.tag?.mine !== null && m.tag?.mine !== undefined ? String(m.tag.mine) : String(Math.round(amount / 2)));
+  const options: { value: TagChoice; label: string }[] = out
+    ? [
+        { value: 'normal', label: 'Gasto' },
+        { value: 'Préstamo', label: 'Préstamo' },
+        { value: 'Compartido', label: 'Compartido' },
+      ]
+    : [
+        { value: 'normal', label: 'Ingreso' },
+        { value: 'Devolución', label: 'Devolución' },
+      ];
+  const changed = kind !== (m.tag?.kind ?? 'normal') || (kind !== 'normal' && (person !== (m.tag?.person ?? '') || (kind === 'Compartido' && mine !== String(m.tag?.mine ?? ''))));
+  return (
+    <View style={{ gap: space.sm, paddingTop: space.sm }}>
+      <T v="label">{out ? '¿Es un gasto tuyo, plata que prestaste o algo que pagaste entre varios?' : '¿Es un ingreso o alguien te devolvió plata?'}</T>
+      <Choice options={options} value={kind} onChange={setKind} />
+      {kind !== 'normal' && <Field label={kind === 'Compartido' ? 'Con quién' : 'Quién'} value={person} onChangeText={setPerson} />}
+      {kind === 'Compartido' && (
+        <Field label="Tu parte" keyboardType="number-pad" value={mine} onChangeText={(t) => setMine(t.replace(/\D/g, ''))} hint={`El resto (${money(Math.max(0, amount - Number(mine || 0)))}) te lo deben.`} />
+      )}
+      {save.error ? (
+        <T v="small" style={{ color: color.short }}>
+          {save.error.message}
+        </T>
+      ) : null}
+      {changed && (
+        <Button
+          label="Guardar"
+          loading={save.isPending}
+          onPress={() =>
+            save.mutate({
+              row: m.row,
+              date: m.date,
+              amount,
+              kind: kind === 'normal' ? null : kind,
+              person: kind === 'normal' ? undefined : person.trim(),
+              mine: kind === 'Compartido' ? Number(mine || 0) : undefined,
+            })
+          }
+        />
+      )}
+    </View>
+  );
+}
+
+/** "Traspaso A:Luna Barrientos" -> "Luna Barrientos" */
+const counterpartOf = (description: string) => description.match(/^Traspaso (?:A|De):(.+)$/i)?.[1]?.trim() ?? '';

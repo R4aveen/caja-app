@@ -2,10 +2,10 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import { CategoryBars, DailyStrip, MonthColumns, ProjectionChart } from '@/components/charts';
-import { ErrorState, Group, Loading, PageTitle, Rule, Screen, Section, T } from '@/components/ui';
+import { ErrorState, Group, Loading, Notice, PageTitle, Rule, Screen, Section, T, TextLink } from '@/components/ui';
 import { dayStatus, inSentence, money, percent, shortDate } from '@/lib/format';
 import { MonthSwitcher } from '@/components/metro';
-import { useDashboard } from '@/lib/queries';
+import { useDashboard, useInsights } from '@/lib/queries';
 import { color, space } from '@/lib/theme';
 
 export default function Analysis() {
@@ -40,6 +40,13 @@ export default function Analysis() {
           {m.betweenAccounts ? (
             <T v="label">Además moviste {money(m.betweenAccounts)} entre tus cuentas, que no cuentan como gasto ni ingreso.</T>
           ) : null}
+          {m.lent || m.repaid ? (
+            <T v="label">
+              {m.lent ? `Prestaste o pagaste por otros ${money(m.lent)}` : ''}
+              {m.lent && m.repaid ? ' y ' : ''}
+              {m.repaid ? `${m.lent ? 'te devolvieron' : 'Te devolvieron'} ${money(m.repaid)}` : ''}: no cuentan como gasto ni ingreso.
+            </T>
+          ) : null}
           {m.largest && (
             <T v="label">
               El gasto más grande fue {inSentence(m.largest.description)}: {money(m.largest.egreso)} el {shortDate(m.largest.date)}.
@@ -60,6 +67,8 @@ export default function Analysis() {
           </Section>
         </>
       )}
+
+      <Recurring />
 
       <Section title="Mes a mes">
         <MonthColumns months={d.months} selected={m?.month} onSelect={setMonth} />
@@ -113,5 +122,85 @@ function Stat({ label, value, tint = color.ink, hint }: { label: string; value: 
       </T>
       {hint ? <T v="small">{hint}</T> : null}
     </View>
+  );
+}
+
+/** Suscripciones, cobros dobles y comisiones: lo que se repite sin que te des cuenta. */
+function Recurring() {
+  const q = useInsights();
+  const ins = q.data;
+  if (!ins) return null;
+  const subs = ins.subscriptions;
+  const c = ins.commissions;
+  return (
+    <>
+      {ins.doubleCharges.map((dc) => (
+        <Notice
+          key={dc.description + dc.dates.join()}
+          tone="short"
+          title={`¿Cobro doble en ${dc.description}?`}
+          body={`${dc.dates.length} cobros de ${money(dc.amount)} el ${dc.dates.map(shortDate).join(' y ')} en ${dc.account}. Si fue una sola compra, reclama al banco.`}
+        />
+      ))}
+      {subs.length > 0 && (
+        <Section title="Lo que se cobra cada mes" action={<TextLink label="Gastos fijos" onPress={() => router.push('/fijos')} />}>
+          <T v="label">Suman {money(ins.monthlySubscriptions)} al mes. Lo que no está en tus gastos fijos no se descuenta de tu diario antes de que llegue.</T>
+          <Group>
+            {subs.map((sub, i) => (
+              <View key={sub.key}>
+                {i > 0 && <Rule />}
+                <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <T v="body" numberOfLines={1}>
+                      {sub.name}
+                    </T>
+                    <T v="small">
+                      Próximo ~{shortDate(sub.nextDate)}, {sub.account}
+                      {sub.inFixed ? '' : '. No está en gastos fijos'}
+                    </T>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    <T v="strong" style={{ fontVariant: ['tabular-nums'] }}>
+                      {money(sub.amount)}
+                    </T>
+                    {sub.change > 0 && sub.previous ? (
+                      <T v="small" style={{ color: color.short }}>
+                        subió {money(sub.change)}
+                      </T>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            ))}
+          </Group>
+        </Section>
+      )}
+      {c.last12Months > 0 && (
+        <Section title="Comisiones del banco">
+          <T v="body">
+            En el último año pagaste {money(c.last12Months)} en {c.count12} comisiones y cobros del banco ({money(c.thisYear)} en lo que va de este año).
+          </T>
+          <Group>
+            {c.kinds.slice(0, 4).map((k, i) => (
+              <View key={k.name}>
+                {i > 0 && <Rule />}
+                <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md }}>
+                  <T v="body" style={{ flex: 1 }} numberOfLines={1}>
+                    {k.name}
+                  </T>
+                  <T v="small">{k.count}×</T>
+                  <T v="strong" style={{ fontVariant: ['tabular-nums'] }}>
+                    {money(k.total)}
+                  </T>
+                </View>
+              </View>
+            ))}
+          </Group>
+          {c.kinds.some((k) => /tef terceros/i.test(k.name)) && (
+            <T v="label">Cada transferencia desde BancoEstado a otro banco viene con su comisión: revisa si te conviene hacerlas desde otra cuenta.</T>
+          )}
+        </Section>
+      )}
+    </>
   );
 }

@@ -7,11 +7,11 @@ import { MovementRow } from '@/components/movement-row';
 import { WeekBars } from '@/components/charts';
 import { Icon, type IconName } from '@/components/icons';
 import { PanelBackground, SalaryLinePanel, Skeleton } from '@/components/metro';
-import { Button, Card, ErrorState, Group, Notice, Reveal, Rule, Section, T, TextLink } from '@/components/ui';
+import { Button, Card, ErrorState, Field, Group, Notice, Reveal, Rule, Section, T, TextLink } from '@/components/ui';
 import { ApiError, loadName, type Dashboard } from '@/lib/api';
 import { capitalize, dayStatus, longDate, money, shortDate, todayIso } from '@/lib/format';
 import { setPrefs, usePrefs } from '@/lib/prefs';
-import { useDashboard, usePending } from '@/lib/queries';
+import { useBankBalance, useDashboard, usePending } from '@/lib/queries';
 import { border, color, font, greeting, radius, space } from '@/lib/theme';
 
 export default function Today() {
@@ -131,6 +131,8 @@ function Body({ d }: { d: Dashboard }) {
   const short = b.margin < 0;
   const upcoming = (d.fixed?.items ?? []).filter((f) => f.active && !f.paid && f.pending).sort((a, z) => (a.nextDate ?? '').localeCompare(z.nextDate ?? ''));
   const accounts = (d.accounts ?? []).filter((a) => a.count > 0);
+  // cuenta que se está cuadrando con el banco
+  const [squaring, setSquaring] = useState<string | null>(null);
 
   return (
     <>
@@ -164,18 +166,45 @@ function Body({ d }: { d: Dashboard }) {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             {accounts.map((a) => (
               <View key={a.name} style={{ flexGrow: 1, minWidth: '30%' }}>
-                <Card style={{ padding: space.md, gap: 2 }}>
-                  <T v="small">{a.name}</T>
-                  <T v="figure" style={{ fontSize: 20, color: a.saldo < 0 ? color.short : color.ink }} adjustsFontSizeToFit numberOfLines={1}>
-                    {money(a.saldo)}
-                  </T>
-                </Card>
+                <Pressable onPress={() => setSquaring(squaring === a.name ? null : a.name)} accessibilityRole="button" accessibilityLabel={`${a.name}, cuadrar con el banco`}>
+                  <Card style={{ padding: space.md, gap: 2, borderColor: squaring === a.name ? color.line : undefined }}>
+                    <T v="small">{a.name}</T>
+                    <T v="figure" style={{ fontSize: 20, color: a.saldo < 0 ? color.short : color.ink }} adjustsFontSizeToFit numberOfLines={1}>
+                      {money(a.saldo)}
+                    </T>
+                    {a.adjustment ? <T v="small">Cuadrado con el banco el {shortDate(a.adjustment.date)}</T> : null}
+                  </Card>
+                </Pressable>
               </View>
             ))}
           </View>
-          <T v="small">Incluye lo que está por confirmar. Tenpo se pone al día solo con la cartola.</T>
+          {squaring ? (
+            <SquareWithBank key={squaring} account={accounts.find((a) => a.name === squaring)!} onDone={() => setSquaring(null)} />
+          ) : (
+            <T v="small">Incluye lo que está por confirmar. Si no calza con tu banco, toca la cuenta y anota el saldo que ves allá.</T>
+          )}
         </Section>
       )}
+
+      {d.people?.length ? (
+        <Section title="Te deben" action={<TextLink label="Detalle" onPress={() => router.push('/personas')} />}>
+          <Group>
+            {d.people.map((p, i) => (
+              <View key={p.person}>
+                {i > 0 && <Rule />}
+                <View style={{ flexDirection: 'row', paddingVertical: space.md, gap: space.md }}>
+                  <T v="body" style={{ flex: 1 }} numberOfLines={1}>
+                    {p.person}
+                  </T>
+                  <T v="strong" style={{ fontVariant: ['tabular-nums'] }}>
+                    {money(p.owed)}
+                  </T>
+                </View>
+              </View>
+            ))}
+          </Group>
+        </Section>
+      ) : null}
 
       <Section title="Gastos fijos que vienen" action={<TextLink label={upcoming.length ? 'Administrar' : 'Agregar'} onPress={() => router.push('/fijos')} />}>
         {upcoming.length ? (
@@ -328,5 +357,38 @@ function BodySkeleton() {
       <Skeleton h={120} r={16} />
       <Skeleton h={240} r={16} />
     </View>
+  );
+}
+
+type Account = NonNullable<Dashboard['accounts']>[number];
+
+/** Anotas lo que dice el banco y la planilla agrega un ajuste por los movimientos que faltan. */
+function SquareWithBank({ account, onDone }: { account: Account; onDone: () => void }) {
+  const save = useBankBalance();
+  const [text, setText] = useState(account.adjustment ? String(account.adjustment.bank) : '');
+  const value = Number(text.replace(/[^\d-]/g, ''));
+  const valid = text.trim() !== '' && Number.isFinite(value);
+  const diff = valid ? value - account.saldo : 0;
+  return (
+    <Card style={{ padding: space.md, gap: space.md }}>
+      <T v="strong">Cuadrar {account.name} con el banco</T>
+      <Field
+        label="Saldo que ves hoy en el banco"
+        keyboardType="number-pad"
+        value={text}
+        onChangeText={setText}
+        placeholder="150983"
+        hint={
+          valid && diff
+            ? `La planilla dice ${money(account.saldo)}: se agrega un ajuste de ${money(diff)} por movimientos que todavía no llegan. Se borra solo cuando llegue la cartola.`
+            : valid
+              ? 'Ya calza con la planilla.'
+              : undefined
+        }
+      />
+      {save.error ? <Notice tone="short" title="No se pudo" body={save.error.message} /> : null}
+      <Button label="Cuadrar" disabled={!valid} loading={save.isPending} onPress={() => save.mutate({ account: account.name, balance: value }, { onSuccess: onDone })} />
+      <Button label="Cancelar" kind="quiet" onPress={onDone} />
+    </Card>
   );
 }

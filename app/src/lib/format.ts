@@ -174,7 +174,13 @@ export const isProvisional = (m: Origin) => m.status === 'provisional';
 
 /** De dónde salió, hasta donde lo permiten los datos de la API. */
 export function originOf(m: Origin) {
-  if (m.externalId) return 'Con aviso por correo del banco';
+  const id = m.externalId ?? '';
+  // ids: gm:/TEF/BE (aviso por correo), be: (línea de cartola), apertura: (saldo inicial),
+  // ajuste: (cuadrar con el banco), tag: (marcado como préstamo o compartido, sin otro id)
+  if (id.startsWith('ajuste:')) return 'Ajuste para cuadrar con el banco';
+  if (id.startsWith('apertura:')) return 'Saldo inicial de la primera cartola';
+  if (id.startsWith('be:')) return 'De la cartola';
+  if (id && !id.startsWith('tag:')) return 'Con aviso por correo del banco';
   return isProvisional(m) ? 'Anotado a mano o por Telegram' : 'De la cartola';
 }
 
