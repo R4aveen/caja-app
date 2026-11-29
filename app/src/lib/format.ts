@@ -156,7 +156,9 @@ export function repeatParams(m: { description: string; ingreso: number | null; e
     ['Traspaso De:', 'traspaso_de'],
   ];
   const match = known.find(([prefix]) => d.startsWith(prefix));
-  const kind: Kind = match?.[1] ?? (income ? (d.includes('Sueldos') ? 'sueldo' : 'otro_ingreso') : 'otro_egreso');
+  // El sueldo también empieza con "Pago:", así que se revisa antes que los prefijos.
+  const salary = income && d.includes('Sueldos');
+  const kind: Kind = salary ? 'sueldo' : (match?.[1] ?? (income ? 'otro_ingreso' : 'otro_egreso'));
   return {
     direction: income ? 'ingreso' : 'egreso',
     kind,
@@ -164,4 +166,42 @@ export function repeatParams(m: { description: string; ingreso: number | null; e
     amount: String(Math.round(Math.abs(m.ingreso || m.egreso || 0))),
     account: m.account,
   };
+}
+
+type Origin = { status?: 'provisional' | 'confirmed'; externalId?: string | null };
+
+export const isProvisional = (m: Origin) => m.status === 'provisional';
+
+/** De dónde salió, hasta donde lo permiten los datos de la API. */
+export function originOf(m: Origin) {
+  if (m.externalId) return 'Con aviso por correo del banco';
+  return isProvisional(m) ? 'Anotado a mano o por Telegram' : 'De la cartola';
+}
+
+/**
+ * Lo de hoy, con la misma cuenta que usa el bot de Telegram (api/src/automation.ts, dayStatus):
+ * solo compras, y se suman de vuelta al disponible para que el diario no se achique con cada una.
+ */
+export function dayStatus(d: {
+  today: string;
+  budget: { available: number; daysLeft: number };
+  week: { date: string; purchases: number }[];
+}) {
+  const last = d.week?.at(-1);
+  const spent = last && last.date === d.today ? last.purchases : 0;
+  const allowance = Math.max(0, Math.round((d.budget.available + spent) / Math.max(1, d.budget.daysLeft)));
+  return { spent, allowance, left: allowance - spent };
+}
+
+/** Un movimiento de la misma cuenta y monto a 3 días o menos: puede ser el que se va a anotar. */
+export function findSimilar<T extends { date: string; account: string; ingreso: number | null; egreso: number | null; internal: number | null }>(
+  movements: T[],
+  target: { date: string; account: string; signed: number },
+) {
+  return movements.find(
+    (m) =>
+      m.account === target.account &&
+      (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0) === target.signed &&
+      Math.abs(daysBetween(m.date, target.date)) <= 3,
+  );
 }

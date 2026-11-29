@@ -11,6 +11,26 @@ export interface Movement {
   /** Traspaso entre mis cuentas: + entró a esta cuenta, - salió. */
   internal: number | null;
   category: string;
+  /** Provisorio hasta que aparece en la cartola. Un servidor antiguo no lo manda. */
+  status?: 'provisional' | 'confirmed';
+  /** Con valor: tiene un aviso por correo del banco. */
+  externalId?: string | null;
+}
+
+export interface Pending {
+  today: string;
+  provisional: number;
+  /** Provisorios con 5 días o más sin aparecer en la cartola. */
+  stale: (Movement & { amount: number })[];
+}
+
+/** Un provisorio que la cartola confirmó; toma la fecha y la descripción del banco. */
+export interface Confirmed {
+  date: string;
+  description: string;
+  amount: number;
+  wasDate: string | null;
+  wasDescription: string | null;
 }
 
 export interface FixedExpense {
@@ -102,7 +122,8 @@ export interface ImportResult {
   account?: string;
   total: number;
   duplicates: number;
-  fresh: (Omit<Movement, 'row'> & { betweenAccounts?: boolean })[];
+  fresh: (Omit<Movement, 'row' | 'status' | 'externalId'> & { betweenAccounts?: boolean })[];
+  confirmed?: Confirmed[];
   added: number;
   paired?: number;
 }
@@ -172,6 +193,7 @@ export const api = {
   dashboard: (month?: string) => request<Dashboard>(`/dashboard${month ? `?month=${month}` : ''}`),
   movements: (month?: string) =>
     request<{ movements: Movement[]; categories: string[]; accounts?: string[] }>(`/movements${month ? `?month=${month}` : ''}`),
+  pending: () => request<Pending>('/pending'),
   add: (items: NewMovement[]) => request<{ added: number; paired?: number }>('/movements', { method: 'POST', body: JSON.stringify({ items }) }),
   importPreview: (fileBase64: string, account: string) =>
     request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account }) }),

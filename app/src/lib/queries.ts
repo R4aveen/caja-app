@@ -7,6 +7,9 @@ export const useDashboard = (month?: string) =>
 export const useMovements = (month?: string) =>
   useQuery({ queryKey: ['movements', month ?? 'todos'], queryFn: () => api.movements(month), staleTime: 60_000 });
 
+export const usePending = () =>
+  useQuery({ queryKey: ['pending'], queryFn: api.pending, staleTime: 60_000, retry: false });
+
 function useRefreshAll() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries();

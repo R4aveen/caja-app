@@ -5,7 +5,7 @@ import { MonthSwitcher } from '@/components/metro';
 import { MovementRow } from '@/components/movement-row';
 import { Button, Choice, ErrorState, Field, Group, Loading, PageTitle, Rule, Screen, T } from '@/components/ui';
 import type { Movement } from '@/lib/api';
-import { capitalize, displayName, longDate, money, repeatParams } from '@/lib/format';
+import { capitalize, displayName, isProvisional, longDate, money, originOf, repeatParams } from '@/lib/format';
 import { exportCsv } from '@/lib/export';
 import { useDashboard, useMovements } from '@/lib/queries';
 import { color, font, space } from '@/lib/theme';
@@ -119,6 +119,9 @@ function Detail({ m }: { m: Movement }) {
       <T v="small">
         {m.category}
         {m.account ? `, en ${m.account}` : ''}
+      </T>
+      <T v="small">
+        {isProvisional(m) ? 'Provisorio' : 'Confirmado'}. {originOf(m)}.
       </T>
       {!m.internal && <Button label="Repetir con fecha de hoy" kind="quiet" onPress={repeat} />}
     </View>

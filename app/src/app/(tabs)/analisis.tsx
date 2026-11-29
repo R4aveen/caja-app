@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import { CategoryBars, DailyStrip, MonthColumns, ProjectionChart } from '@/components/charts';
 import { ErrorState, Group, Loading, PageTitle, Rule, Screen, Section, T } from '@/components/ui';
-import { inSentence, money, percent, shortDate } from '@/lib/format';
+import { dayStatus, inSentence, money, percent, shortDate } from '@/lib/format';
 import { MonthSwitcher } from '@/components/metro';
 import { useDashboard } from '@/lib/queries';
 import { color, space } from '@/lib/theme';
@@ -56,7 +56,7 @@ export default function Analysis() {
           </Section>
 
           <Section title="Compras por día">
-            <DailyStrip daily={m.daily} limit={d.budget.perDay} />
+            <DailyStrip daily={m.daily} limit={dayStatus(d).allowance} />
           </Section>
         </>
       )}

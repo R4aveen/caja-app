@@ -13,6 +13,7 @@ const ICONS = {
   add: [O.PlusCircleIcon, S.PlusCircleIcon],
   chart: [O.ChartBarIcon, S.ChartBarIcon],
   settings: [O.Cog6ToothIcon, S.Cog6ToothIcon],
+  clock: [O.ClockIcon, S.ClockIcon],
   eye: [O.EyeIcon, S.EyeIcon],
   eyeOff: [O.EyeSlashIcon, S.EyeSlashIcon],
   refresh: [O.ArrowPathIcon, S.ArrowPathIcon],

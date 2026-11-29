@@ -1,12 +1,12 @@
 import { Barlow_400Regular, Barlow_500Medium, Barlow_600SemiBold } from '@expo-google-fonts/barlow';
 import { BarlowCondensed_600SemiBold, BarlowCondensed_700Bold } from '@expo-google-fonts/barlow-condensed';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { useColorScheme, View } from 'react-native';
+import { AppState, Platform, useColorScheme, View } from 'react-native';
 import { ReducedMotionConfig, ReduceMotion } from 'react-native-reanimated';
 import { setMasked } from '@/lib/format';
 import { loadPrefs, usePrefs } from '@/lib/prefs';
@@ -15,6 +15,11 @@ import { color, font, setAppearance } from '@/lib/theme';
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
+
+// En el teléfono React Query no se entera solo de que volviste a la app; los movimientos llegan por su cuenta.
+if (Platform.OS !== 'web') {
+  AppState.addEventListener('change', (state) => focusManager.setFocused(state === 'active'));
+}
 
 export default function RootLayout() {
   const system = useColorScheme() === 'dark' ? 'dark' : 'light';
@@ -64,6 +69,17 @@ export default function RootLayout() {
           options={{
             presentation: 'modal',
             title: 'Importar cartola',
+            headerTitleStyle: { fontFamily: font.displaySemi, fontSize: 20, color: color.ink },
+            headerTintColor: color.line,
+            headerStyle: { backgroundColor: color.concrete },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
+          name="por-confirmar"
+          options={{
+            presentation: 'modal',
+            title: 'Por confirmar',
             headerTitleStyle: { fontFamily: font.displaySemi, fontSize: 20, color: color.ink },
             headerTintColor: color.line,
             headerStyle: { backgroundColor: color.concrete },

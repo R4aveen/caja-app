@@ -9,13 +9,14 @@ import { Icon, type IconName } from '@/components/icons';
 import { PanelBackground, SalaryLinePanel, Skeleton } from '@/components/metro';
 import { Button, Card, ErrorState, Group, Notice, Reveal, Rule, Section, T, TextLink } from '@/components/ui';
 import { ApiError, loadName, type Dashboard } from '@/lib/api';
-import { capitalize, longDate, money, shortDate, todayIso } from '@/lib/format';
+import { capitalize, dayStatus, longDate, money, shortDate, todayIso } from '@/lib/format';
 import { setPrefs, usePrefs } from '@/lib/prefs';
-import { useDashboard } from '@/lib/queries';
+import { useDashboard, usePending } from '@/lib/queries';
 import { border, color, font, greeting, radius, space } from '@/lib/theme';
 
 export default function Today() {
   const q = useDashboard();
+  const pending = usePending();
   const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const prefs = usePrefs();
@@ -25,20 +26,24 @@ export default function Today() {
     loadName().then(setName);
   }, []);
 
-  const spentToday = d ? todaySpent(d) : 0;
-  const over = !!d && spentToday > d.budget.perDay;
+  const day = d ? dayStatus(d) : null;
+  const over = !!day && day.left < 0;
+  const refresh = () => {
+    void q.refetch();
+    void pending.refetch();
+  };
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: color.concrete }}
       contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
-      refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={color.line} />}>
+      refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={refresh} tintColor={color.line} />}>
       <PanelBackground alert={over}>
         <View style={{ paddingTop: insets.top + space.lg, paddingBottom: space.xl, paddingHorizontal: space.xl }}>
           <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center', gap: space.lg }}>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm }}>
               <Quick icon={prefs.hideAmounts ? 'eyeOff' : 'eye'} label={prefs.hideAmounts ? 'Mostrar montos' : 'Ocultar montos'} onPress={() => setPrefs({ hideAmounts: !prefs.hideAmounts })} />
-              <Quick icon="refresh" label="Actualizar" onPress={() => void q.refetch()} />
+              <Quick icon="refresh" label="Actualizar" onPress={refresh} />
               <Quick icon="settings" label="Ajustes" onPress={() => router.push('/ajustes')} />
             </View>
             <View style={{ gap: 2 }}>
@@ -50,7 +55,7 @@ export default function Today() {
                 {capitalize(longDate(d?.today ?? todayIso()))}
               </T>
             </View>
-            {d ? <Panel d={d} spentToday={spentToday} /> : q.isPending ? <PanelSkeleton /> : null}
+            {d && day ? <Panel d={d} day={day} /> : q.isPending ? <PanelSkeleton /> : null}
           </View>
         </View>
       </PanelBackground>
@@ -74,12 +79,6 @@ function Quick({ icon, label, onPress }: { icon: IconName; label: string; onPres
   );
 }
 
-function todaySpent(d: Dashboard) {
-  const today = d.today ?? todayIso();
-  const last = d.week?.at(-1);
-  return last && last.date === today ? last.spent : 0;
-}
-
 function mood(left: number, perDay: number) {
   if (left < 0) return 'Hoy te pasaste. Mañana el diario se ajusta solo, tranqui.';
   if (left === perDay) return 'Día limpio por ahora. Cada peso que no gastes hoy se reparte en los que vienen.';
@@ -87,11 +86,11 @@ function mood(left: number, perDay: number) {
   return 'Vas bien hoy.';
 }
 
-function Panel({ d, spentToday }: { d: Dashboard; spentToday: number }) {
+function Panel({ d, day }: { d: Dashboard; day: ReturnType<typeof dayStatus> }) {
   const b = d.budget;
   const today = d.today ?? todayIso();
-  const left = b.perDay - spentToday;
-  const share = b.perDay > 0 ? Math.min(1, spentToday / b.perDay) : 0;
+  const { spent: spentToday, allowance, left } = day;
+  const share = allowance > 0 ? Math.min(1, spentToday / allowance) : 0;
   const cycleStart = d.cycles.at(-1)?.start ?? today;
 
   return (
@@ -104,16 +103,16 @@ function Panel({ d, spentToday }: { d: Dashboard; spentToday: number }) {
           {money(Math.abs(left))}
         </T>
         <T v="label" style={{ color: color.panelInk }}>
-          {mood(left, b.perDay)}
+          {mood(left, allowance)}
         </T>
       </View>
 
-      <View style={{ gap: space.sm }} accessible accessibilityLabel={`Hoy llevas ${money(spentToday)} de ${money(b.perDay)}`}>
+      <View style={{ gap: space.sm }} accessible accessibilityLabel={`Hoy llevas ${money(spentToday)} de ${money(allowance)}`}>
         <View style={{ height: 8, borderRadius: 4, backgroundColor: color.panelTrack, overflow: 'hidden' }}>
           <Bar share={share} c={left >= 0 ? color.line : color.short} />
         </View>
         <T v="small" style={{ color: color.panelSoft }}>
-          Llevas {money(spentToday)} de tus {money(b.perDay)} diarios
+          Llevas {money(spentToday)} en compras de tus {money(allowance)} para hoy
           {b.fixedPending ? `, ya descontados ${money(b.fixedPending)} de gastos fijos que vienen` : ''}.
         </T>
       </View>
@@ -158,6 +157,8 @@ function Body({ d }: { d: Dashboard }) {
         <Notice tone="enough" title="A tu ritmo llegas al próximo sueldo" body={`Te sobran ${money(b.margin)} al día en compras.`} />
       )}
 
+      <Waiting />
+
       {accounts.length > 1 && (
         <Section title="Tus cuentas">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
@@ -172,6 +173,7 @@ function Body({ d }: { d: Dashboard }) {
               </View>
             ))}
           </View>
+          <T v="small">Incluye lo que está por confirmar. Tenpo se pone al día solo con la cartola.</T>
         </Section>
       )}
 
@@ -216,7 +218,7 @@ function Body({ d }: { d: Dashboard }) {
 
       {d.week?.length ? (
         <Section title="Esta semana">
-          <WeekBars week={d.week} limit={b.perDay} />
+          <WeekBars week={d.week} limit={dayStatus(d).allowance} />
         </Section>
       ) : null}
 
@@ -239,6 +241,27 @@ function Body({ d }: { d: Dashboard }) {
         </View>
       </Section>
     </>
+  );
+}
+
+/** Cuánto falta por confirmar. Solo levanta la voz si hay atrasados. */
+function Waiting() {
+  const { data } = usePending();
+  if (!data?.provisional) return null;
+  const late = data.stale.length;
+  return (
+    <Pressable onPress={() => router.push('/por-confirmar')} accessibilityRole="button">
+      <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg }}>
+        <Icon name="clock" tint={late ? color.short : color.inkSoft} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <T v="strong">
+            {data.provisional} {data.provisional === 1 ? 'movimiento' : 'movimientos'} por confirmar
+          </T>
+          <T v="small">{late ? `${late} ${late === 1 ? 'lleva' : 'llevan'} 5 días o más sin aparecer en la cartola` : 'Se confirman con la próxima cartola'}</T>
+        </View>
+        <Icon name="right" size={16} tint={color.inkSoft} />
+      </Card>
+    </Pressable>
   );
 }
 

@@ -66,6 +66,8 @@ export default function SettingsScreen() {
         {url || key ? <TextLink label="Desconectar este dispositivo" onPress={() => void disconnect()} /> : null}
       </Section>
 
+      <Automatic />
+
       <Section title="Gastos fijos" action={<TextLink label="Abrir" onPress={() => router.push('/fijos')} />}>
         <T v="label">Arriendo, planes y suscripciones. Lo que vence antes del próximo sueldo se descuenta de tu diario.</T>
       </Section>
@@ -125,12 +127,24 @@ function Preferences() {
   );
 }
 
+function Automatic() {
+  return (
+    <Section title="Lo que entra solo" action={<TextLink label="Por confirmar" onPress={() => router.push('/por-confirmar')} />}>
+      <Group style={{ paddingVertical: space.md, gap: space.md }}>
+        <T v="label">Los avisos por correo del Banco de Chile y BancoEstado se anotan solos, como provisorios, si tienes instalado el Apps Script.</T>
+        <T v="label">Tenpo entra solo con la cartola. Importar una cartola también confirma lo provisorio.</T>
+        <T v="label">Si configuraste el bot de Telegram, avisa cada gasto y manda un resumen a las 8. Responde /hoy, /gasto y /pendientes.</T>
+      </Group>
+    </Section>
+  );
+}
+
 function Transfers() {
   const qc = useQueryClient();
   const pair = useMutation({ mutationFn: api.pair, onSuccess: () => qc.invalidateQueries() });
   return (
     <Section title="Traspasos entre mis cuentas">
-      <T v="label">Busca en la planilla salidas y entradas que calzan entre tus cuentas, para que no cuenten como gasto ni ingreso. Modifica la planilla.</T>
+      <T v="label">Busca en la planilla salidas y entradas que calzan entre tus cuentas, para que no cuenten como gasto ni ingreso. Ya se hace solo al anotar, importar o llegar un correo. Modifica la planilla.</T>
       {pair.error ? <Notice tone="short" title="No se pudo emparejar" body={pair.error.message} /> : null}
       {pair.data ? <Notice tone="enough" title={pair.data.paired ? `Traspasos emparejados: ${pair.data.paired}` : 'No había traspasos por emparejar'} /> : null}
       <Button label="Emparejar traspasos" kind="quiet" onPress={() => pair.mutate()} loading={pair.isPending} />

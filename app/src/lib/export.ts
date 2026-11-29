@@ -6,9 +6,9 @@ const cell = (v: string) => `"${(/^[=+\-@]/.test(v) ? `'${v}` : v).replace(/"/g,
 
 export function toCsv(movements: Movement[]) {
   const rows = movements.map((m) =>
-    [cell(m.date), cell(m.description), String(m.ingreso ?? ''), String(m.egreso ?? ''), cell(m.account ?? ''), cell(m.category)].join(';'),
+    [cell(m.date), cell(m.description), String(m.ingreso ?? ''), String(m.egreso ?? ''), cell(m.account ?? ''), cell(m.category), cell(m.status === 'provisional' ? 'Provisorio' : 'Confirmado')].join(';'),
   );
-  return ['Fecha;Descripción;Ingreso;Egreso;Cuenta;Categoría', ...rows].join('\n');
+  return ['Fecha;Descripción;Ingreso;Egreso;Cuenta;Categoría;Estado', ...rows].join('\n');
 }
 
 /** En la web descarga el archivo; en el teléfono abre "Compartir" con el texto CSV. */

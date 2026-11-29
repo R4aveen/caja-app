@@ -6,7 +6,10 @@ import { Button, Choice, Field, Group, Notice, PageTitle, Screen, T, TextLink } 
 import {
   addDays,
   categorize,
+  dayStatus,
   digits,
+  displayName,
+  findSimilar,
   money,
   parseChileanDate,
   previewDescription,
@@ -67,7 +70,8 @@ function Form({ initial }: { initial: Prefill }) {
   const description = internal ? `De ${account} a ${toAccount}` : previewDescription(kindInfo.value, name);
   const category = internal ? 'Entre mis cuentas' : categorize(description, direction === 'ingreso', dash.data?.rules ?? []);
   const order = dash.data?.categories ?? [];
-  const perDay = dash.data?.budget.perDay ?? 0;
+  const today = dash.data ? dayStatus(dash.data) : null;
+  const perDay = today?.allowance ?? 0;
 
   // Nombres que más usas para este tipo, para tocarlos en vez de escribirlos.
   const suggestions = (() => {
@@ -75,7 +79,7 @@ function Form({ initial }: { initial: Prefill }) {
     if (!prefix) return [];
     const counts = new Map<string, number>();
     for (const m of all.data?.movements ?? []) {
-      if (!m.description.startsWith(prefix) || m.description.includes('Sueldos')) continue;
+      if (m.internal || !m.description.startsWith(prefix) || m.description.includes('Sueldos')) continue;
       const n = m.description.slice(prefix.length);
       counts.set(n, (counts.get(n) ?? 0) + 1);
     }
@@ -95,6 +99,12 @@ function Form({ initial }: { initial: Prefill }) {
     setKind(KINDS[d === 'interno' ? 'egreso' : d][0].value);
     setName('');
   };
+
+  // Los correos del banco entran solos: avisa antes de anotar algo que quizás ya está.
+  const similar =
+    amount > 0 && date
+      ? findSimilar(all.data?.movements ?? [], { date, account, signed: direction === 'ingreso' ? amount : -amount })
+      : undefined;
 
   const submit = async () => {
     if (!ready || !date) return;
@@ -236,8 +246,15 @@ function Form({ initial }: { initial: Prefill }) {
         </View>
       </Group>
 
+      {similar && !save.isPending ? (
+        <Notice
+          tone="info"
+          title="Puede que ya esté anotado"
+          body={`En ${similar.account} hay ${money(amount)} el ${shortDate(similar.date)}: ${displayName(similar.description)}. Si es el mismo, no lo guardes de nuevo.`}
+        />
+      ) : null}
       {save.error ? <Notice tone="short" title="No se guardó" body={save.error.message} /> : null}
-      {fresh ? <Notice tone="enough" title="Movimiento guardado" body={saved} /> : null}
+      {fresh ? <Notice tone="enough" title="Movimiento guardado" body={`${saved} Queda provisorio hasta que aparezca en la cartola.`} /> : null}
 
       <Button label="Guardar movimiento" onPress={submit} loading={save.isPending} disabled={!ready} />
       <View style={{ alignItems: 'center' }}>
