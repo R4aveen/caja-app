@@ -44,18 +44,27 @@ function call_(path, payload) {
 
 /** Revisa los correos nuevos del banco. Corre sola cada 5 minutos. */
 function revisarCorreos() {
+  revisar_(null);
+}
+
+/** Vuelve a leer los avisos de los últimos 30 días (no duplica nada). Sirve para completar traspasos antiguos. */
+function revisarUltimos30Dias() {
+  revisar_(Date.now() - 30 * 86400000);
+}
+
+function revisar_(desdeForzado) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return; // ya hay una revisión corriendo
   try {
     const { props } = config_();
     const now = Date.now();
     const last = Number(props.getProperty('CAJA_DESDE')) || now - FIRST_RUN_DAYS * 86400000;
-    const since = last - OVERLAP_MS;
+    const since = desdeForzado || last - OVERLAP_MS;
     const after = Math.floor(since / 1000);
 
     const emails = [];
     const cartolas = [];
-    const threads = GmailApp.search(QUERY + ' after:' + after, 0, 100);
+    const threads = GmailApp.search(QUERY + ' after:' + after, 0, 300);
     threads.forEach(function (t) {
       t.getMessages().forEach(function (m) {
         if (m.getDate().getTime() < since) return;

@@ -9,7 +9,7 @@ import {
   type Rule,
 } from './format.js';
 import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATS, STATUS } from './layout.js';
-import { findPairs } from './pairing.js';
+import { OWN_UNTRACKED, findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
 import { reconcile } from './reconcile.js';
 import { parseStatement, type ParsedStatement } from './statement.js';
@@ -350,14 +350,20 @@ export async function sortCaja() {
 export async function pairTransfers() {
   const { movements } = await loadCore();
   const pairs = findPairs(movements.map((m) => ({ ...m, serial: isoToSerial(m.date) })));
-  if (!pairs.length) return { paired: 0, pairs: [] };
-  const data = pairs.flatMap((p) => [
-    { range: `'Caja'!C${p.out.row}:F${p.out.row}`, values: [['', '', p.out.account, -p.amount]] as Cell[][] },
-    { range: `'Caja'!C${p.in.row}:F${p.in.row}`, values: [['', '', p.in.account, p.amount]] as Cell[][] },
-  ]);
+  // con tu cuenta de ahorro no hay otra pata en la planilla: el movimiento solo se pasa a "Entre mis cuentas"
+  const savings = movements.filter((m) => !m.internal && (m.ingreso || m.egreso) && OWN_UNTRACKED.test(m.description));
+  if (!pairs.length && !savings.length) return { paired: 0, savings: 0, pairs: [] };
+  const data = [
+    ...pairs.flatMap((p) => [
+      { range: `'Caja'!C${p.out.row}:F${p.out.row}`, values: [['', '', p.out.account, -p.amount]] as Cell[][] },
+      { range: `'Caja'!C${p.in.row}:F${p.in.row}`, values: [['', '', p.in.account, p.amount]] as Cell[][] },
+    ]),
+    ...savings.map((m) => ({ range: `'Caja'!C${m.row}:F${m.row}`, values: [['', '', m.account, (m.ingreso ?? 0) - (m.egreso ?? 0)]] as Cell[][] })),
+  ];
   await batchUpdateValues(data);
   return {
     paired: pairs.length,
+    savings: savings.length,
     pairs: pairs.map((p) => ({ date: serialToIso(p.out.serial), amount: p.amount, from: p.out.account, to: p.in.account })),
   };
 }

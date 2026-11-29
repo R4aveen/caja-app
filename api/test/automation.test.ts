@@ -183,3 +183,20 @@ describe('cartola de BancoEstado automática', () => {
     expect(writes).toHaveLength(0); // sin commit no escribe
   });
 });
+
+describe('cuenta de ahorro', () => {
+  it('lo que va y viene de tu cuenta de ahorro no es gasto ni ingreso', async () => {
+    rows = [
+      ...base(),
+      [46328, 'Transferencia Desde Mis Cuentas', 115000, '', 'BancoEstado', '', 'Confirmado', ''],
+      [46329, 'Traspaso A:Mi Cuenta Ahorro 0000000000', '', 40000, 'BancoEstado', '', 'Confirmado', ''],
+    ];
+    const { pairTransfers } = await import('../src/service.js');
+    const r = await pairTransfers();
+    expect(r.savings).toBe(2);
+    expect(writes).toEqual([
+      { range: "'Caja'!C11:F11", values: [['', '', 'BancoEstado', 115000]] },
+      { range: "'Caja'!C12:F12", values: [['', '', 'BancoEstado', -40000]] },
+    ]);
+  });
+});

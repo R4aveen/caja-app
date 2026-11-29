@@ -23,6 +23,13 @@ import { ACCOUNTS } from './layout.js';
 
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+/**
+ * Movimientos con una cuenta tuya que no está en la planilla (la cuenta de ahorro de BancoEstado):
+ * "Transferencia Desde Mis Cuentas", "Traspaso A:Mi Cuenta Ahorro ...", "Traspaso Fondos A Cta De Ahorro".
+ * No son gasto ni ingreso: plata que va y viene entre tus cuentas.
+ */
+export const OWN_UNTRACKED = /desde mis cuentas|entre mis cuentas|mi cuenta (de )?ahorro|cta\.? de ahorro|cuenta de ahorro/i;
+
 const TRANSFER = /traspaso|transferencia|transf\.?\b|\btef\b|envio de dinero|abono de|cargo a/i;
 
 export function ownNames(): string[] {
