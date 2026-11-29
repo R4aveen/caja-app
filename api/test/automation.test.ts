@@ -240,3 +240,19 @@ describe('rehacer una cuenta desde sus cartolas', () => {
     expect(r.fresh).toHaveLength(1);
   });
 });
+
+describe('números de documento repetidos', () => {
+  it('una transferencia y su comisión comparten número: si falta una, se agrega solo esa', async () => {
+    rows = [...base(), [46328, 'Traspaso A:Juan', '', 1000, 'BancoEstado', '', 'Confirmado', 'be:8019361']];
+    statement = {
+      format: 'bancoestado-pdf', account: 'BancoEstado', emittedAt: null, from: '2026-11-02', to: '2026-11-16', opening: 1300, closing: 0,
+      rows: [
+        { ref: 'be:8019361', serial: 46328, description: 'Traspaso A:Juan', ingreso: null, egreso: 1000 },
+        { ref: 'be:8019361', serial: 46328, description: 'Comision Tef Terceros A Otros Banco', ingreso: null, egreso: 300 },
+      ],
+    };
+    const r = await importStatement({ fileBase64: 'JVBERg==' });
+    expect(r.duplicates).toBe(1);
+    expect(r.fresh.map((f) => f.description)).toEqual(['Comision Tef Terceros A Otros Banco']);
+  });
+});

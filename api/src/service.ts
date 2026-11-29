@@ -467,9 +467,18 @@ export async function importStatement(body: unknown) {
   const mine = movements.filter((m) => m.account === account);
   // Las líneas con número de documento (BancoEstado) se reconocen por ese número: dos movimientos
   // del mismo monto el mismo día, uno en cada cartola, ya no se confunden.
-  const ids = new Set(movements.map((m) => m.externalId).filter(Boolean));
-  const known = parsed.rows.filter((r) => r.ref && ids.has(r.ref));
-  const pending = parsed.rows.filter((r) => !(r.ref && ids.has(r.ref)));
+  // Un mismo número puede repetirse dentro de la cartola (una transferencia y su comisión): se cuentan las repeticiones.
+  const ids = new Map<string, number>();
+  for (const m of movements) if (m.externalId) ids.set(m.externalId, (ids.get(m.externalId) ?? 0) + 1);
+  const known: typeof parsed.rows = [];
+  const pending: typeof parsed.rows = [];
+  for (const r of parsed.rows) {
+    const left = r.ref ? (ids.get(r.ref) ?? 0) : 0;
+    if (left > 0) {
+      ids.set(r.ref!, left - 1);
+      known.push(r);
+    } else pending.push(r);
+  }
   // se cruza solo dentro de la misma cuenta, sin tocar filas que ya son de otra línea de cartola;
   // un traspaso interno cuenta con su monto original
   const existing = mine
