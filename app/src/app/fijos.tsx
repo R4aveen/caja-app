@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Pressable, Switch, View } from 'react-native';
-import { Button, Field, Group, Loading, Notice, Rule, Screen, T, TextLink } from '@/components/ui';
+import { Button, Card, Field, Group, Loading, Notice, Rule, Screen, T, TextLink, webThumb } from '@/components/ui';
 import type { FixedExpense } from '@/lib/api';
-import { money, shortDate } from '@/lib/format';
+import { digits, money, shortDate } from '@/lib/format';
 import { useDashboard, useSaveFixed } from '@/lib/queries';
-import { color, font, radius, space } from '@/lib/theme';
+import { color, font, space } from '@/lib/theme';
 
 const EMPTY = { name: '', amount: '', day: '', match: '' };
 
@@ -68,8 +68,8 @@ function Editor({ initial, monthly, pending }: { initial: FixedExpense[]; monthl
             <View key={f.name + i}>
               {i > 0 && <Rule />}
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, opacity: f.active ? 1 : 0.5 }}>
-                <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: f.paid ? color.enoughSoft : color.lineSoft, alignItems: 'center', justifyContent: 'center' }}>
-                  <T style={{ fontFamily: font.display, fontSize: 18, color: f.paid ? color.enough : color.line }}>{f.paid ? '✓' : f.day}</T>
+                <View style={{ width: 40, height: 40, borderRadius: 6, borderWidth: 1.5, borderColor: color.edge, backgroundColor: f.paid ? color.enoughSoft : color.violetSoft, alignItems: 'center', justifyContent: 'center' }}>
+                  <T style={{ fontFamily: font.display, fontSize: 18, color: f.paid ? color.enough : color.ink }}>{f.paid ? '✓' : f.day}</T>
                 </View>
                 <Pressable style={{ flex: 1, gap: 2 }} onPress={() => edit(i)} accessibilityRole="button" accessibilityLabel={`Editar ${f.name}`}>
                   <T v="body" numberOfLines={1}>{f.name}</T>
@@ -83,6 +83,8 @@ function Editor({ initial, monthly, pending }: { initial: FixedExpense[]; monthl
                   value={f.active}
                   onValueChange={(v) => setItems((list) => list.map((x, j) => (j === i ? { ...x, active: v } : x)))}
                   trackColor={{ true: color.line, false: color.sunken }}
+                  thumbColor={color.knob}
+                  {...webThumb()}
                   accessibilityLabel={`${f.name} activo`}
                 />
               </View>
@@ -91,12 +93,12 @@ function Editor({ initial, monthly, pending }: { initial: FixedExpense[]; monthl
         </Group>
       )}
 
-      <View style={{ gap: space.md, backgroundColor: color.surface, borderRadius: radius.sheet, padding: space.lg }}>
+      <Card style={{ gap: space.md, padding: space.lg }}>
         <T v="section">{editing === null ? 'Agregar gasto fijo' : `Editar ${items[editing]?.name}`}</T>
         <Field label="Nombre" placeholder="Plan celular" value={draft.name} onChangeText={(t) => setDraft((d) => ({ ...d, name: t }))} maxLength={60} />
         <View style={{ flexDirection: 'row', gap: space.md }}>
           <View style={{ flex: 3 }}>
-            <Field label="Monto" placeholder="20.000" keyboardType="number-pad" value={draft.amount ? money(amount).replace('$ ', '') : ''} onChangeText={(t) => setDraft((d) => ({ ...d, amount: t.replace(/\D/g, '') }))} />
+            <Field label="Monto" placeholder="20.000" keyboardType="number-pad" value={draft.amount ? digits(amount) : ''} onChangeText={(t) => setDraft((d) => ({ ...d, amount: t.replace(/\D/g, '') }))} />
           </View>
           <View style={{ flex: 2 }}>
             <Field label="Día de pago" placeholder="5" keyboardType="number-pad" value={draft.day} onChangeText={(t) => setDraft((d) => ({ ...d, day: t.replace(/\D/g, '').slice(0, 2) }))} error={errors.day} />
@@ -125,7 +127,7 @@ function Editor({ initial, monthly, pending }: { initial: FixedExpense[]; monthl
             />
           )}
         </View>
-      </View>
+      </Card>
 
       {save.error ? <Notice tone="short" title="No se guardó" body={save.error.message} /> : null}
       {saved && !save.isPending ? <Notice tone="enough" title="Gastos fijos guardados" body="Tu máximo diario ya se recalculó." /> : null}
@@ -138,9 +140,11 @@ const strip = (f: FixedExpense): FixedExpense => ({ name: f.name, amount: f.amou
 
 function Total({ label, value, tint = color.ink }: { label: string; value: string; tint?: string }) {
   return (
-    <View style={{ flex: 1, backgroundColor: color.surface, borderRadius: radius.field, padding: space.md, gap: 2 }}>
-      <T v="small">{label}</T>
-      <T v="figure" style={{ color: tint, fontSize: 22 }} adjustsFontSizeToFit numberOfLines={1}>{value}</T>
+    <View style={{ flex: 1 }}>
+      <Card style={{ padding: space.md, gap: 2 }}>
+        <T v="small">{label}</T>
+        <T v="figure" style={{ color: tint, fontSize: 22 }} adjustsFontSizeToFit numberOfLines={1}>{value}</T>
+      </Card>
     </View>
   );
 }

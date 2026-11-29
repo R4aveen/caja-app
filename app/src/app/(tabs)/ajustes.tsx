@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { Button, Field, Notice, Screen, Section, T, TextLink } from '@/components/ui';
+import { Button, Choice, Field, Group, Notice, PageTitle, Rule, Screen, Section, T, TextLink, Toggle } from '@/components/ui';
 import { router } from 'expo-router';
-import { api, loadConnection, loadName, saveConnection, saveName, type Settings } from '@/lib/api';
+import { ACCOUNTS, api, clearConnection, loadConnection, loadName, saveConnection, saveName, type Settings } from '@/lib/api';
 import { money } from '@/lib/format';
+import { setPrefs, usePrefs } from '@/lib/prefs';
 import { useDashboard, useSaveSettings } from '@/lib/queries';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { space } from '@/lib/theme';
 
 export default function SettingsScreen() {
@@ -40,16 +41,29 @@ export default function SettingsScreen() {
     }
   };
 
+  const disconnect = async () => {
+    await clearConnection();
+    setUrl('');
+    setKey('');
+    setResult({ ok: true, text: 'Se borró la URL y la clave de este dispositivo.' });
+    qc.resetQueries();
+  };
+
   return (
     <Screen>
-      <T v="title">Ajustes</T>
+      <PageTitle>Ajustes</PageTitle>
+
+      <Appearance />
+
+      <Preferences />
 
       <Section title="Conexión con la planilla">
-        <T v="label">Pega la URL de tu API en Vercel y la clave que pusiste en APP_API_KEY. La clave queda guardada cifrada en el teléfono.</T>
+        <T v="label">Pega la URL de tu API en Vercel y la clave que pusiste en APP_API_KEY. En el teléfono la clave queda cifrada; en la web se guarda en este navegador.</T>
         <Field label="URL de la API" placeholder="https://caja-api.vercel.app" value={url} onChangeText={setUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
         <Field label="Clave" placeholder="La clave de APP_API_KEY" value={key} onChangeText={setKey} autoCapitalize="none" autoCorrect={false} secureTextEntry />
         {result ? <Notice tone={result.ok ? 'enough' : 'short'} title={result.ok ? 'Listo' : 'No se pudo conectar'} body={result.text} /> : null}
         <Button label="Guardar y probar conexión" onPress={connect} loading={testing} disabled={!url.trim() || !key.trim()} />
+        {url || key ? <TextLink label="Desconectar este dispositivo" onPress={() => void disconnect()} /> : null}
       </Section>
 
       <Section title="Gastos fijos" action={<TextLink label="Abrir" onPress={() => router.push('/fijos')} />}>
@@ -58,8 +72,69 @@ export default function SettingsScreen() {
 
       <Budget />
 
+      <Transfers />
+
       <Me />
     </Screen>
+  );
+}
+
+function Appearance() {
+  const prefs = usePrefs();
+  return (
+    <Section title="Apariencia">
+      <Group style={{ paddingVertical: space.lg, gap: space.md }}>
+        <T v="label">Tema</T>
+        <Choice
+          options={[
+            { value: 'system', label: 'Como el sistema' },
+            { value: 'light', label: 'Claro' },
+            { value: 'dark', label: 'Oscuro' },
+          ]}
+          value={prefs.theme}
+          onChange={(theme) => setPrefs({ theme })}
+        />
+        <T v="label">Color destacado</T>
+        <Choice
+          options={[
+            { value: 'aqua', label: 'Verde agua' },
+            { value: 'violeta', label: 'Violeta' },
+          ]}
+          value={prefs.accent}
+          onChange={(accent) => setPrefs({ accent })}
+        />
+      </Group>
+    </Section>
+  );
+}
+
+function Preferences() {
+  const prefs = usePrefs();
+  return (
+    <Section title="Preferencias">
+      <Group>
+        <Toggle label="Ocultar montos" hint="Para mirar la app con gente al lado." value={prefs.hideAmounts} onChange={(hideAmounts) => setPrefs({ hideAmounts })} />
+        <Rule />
+        <Toggle label="Animaciones" value={prefs.motion} onChange={(motion) => setPrefs({ motion })} />
+        <Rule />
+        <Toggle label="Vibración al guardar" hint="Solo en el teléfono." value={prefs.haptics} onChange={(haptics) => setPrefs({ haptics })} />
+      </Group>
+      <T v="label">Cuenta que viene elegida al anotar o importar</T>
+      <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={prefs.account} onChange={(account) => setPrefs({ account })} />
+    </Section>
+  );
+}
+
+function Transfers() {
+  const qc = useQueryClient();
+  const pair = useMutation({ mutationFn: api.pair, onSuccess: () => qc.invalidateQueries() });
+  return (
+    <Section title="Traspasos entre mis cuentas">
+      <T v="label">Busca en la planilla salidas y entradas que calzan entre tus cuentas, para que no cuenten como gasto ni ingreso. Modifica la planilla.</T>
+      {pair.error ? <Notice tone="short" title="No se pudo emparejar" body={pair.error.message} /> : null}
+      {pair.data ? <Notice tone="enough" title={pair.data.paired ? `Traspasos emparejados: ${pair.data.paired}` : 'No había traspasos por emparejar'} /> : null}
+      <Button label="Emparejar traspasos" kind="quiet" onPress={() => pair.mutate()} loading={pair.isPending} />
+    </Section>
   );
 }
 

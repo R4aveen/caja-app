@@ -1,6 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -8,6 +7,7 @@ import { MovementRow } from '@/components/movement-row';
 import { Button, Choice, Group, Loading, Notice, Rule, Screen, T } from '@/components/ui';
 import { ACCOUNTS, api, type ImportResult } from '@/lib/api';
 import { money, shortDate } from '@/lib/format';
+import { buzz, getPrefs } from '@/lib/prefs';
 import { useDashboard, useImportCommit } from '@/lib/queries';
 import { color, space } from '@/lib/theme';
 
@@ -20,7 +20,7 @@ const HELP: Record<string, string> = {
 export default function ImportScreen() {
   const order = useDashboard().data?.categories ?? [];
   const commit = useImportCommit();
-  const [account, setAccount] = useState(ACCOUNTS[0]);
+  const [account, setAccount] = useState(() => getPrefs().account);
   const [file, setFile] = useState<{ name: string; b64: string } | null>(null);
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [reading, setReading] = useState(false);
@@ -59,7 +59,7 @@ export default function ImportScreen() {
     if (!file) return;
     try {
       const r = await commit.mutateAsync({ b64: file.b64, account });
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      buzz(true);
       setDone(r);
       setPreview(null);
     } catch (e) {
@@ -121,7 +121,7 @@ export default function ImportScreen() {
                 {fresh.length} nuevos, efecto en tus gastos e ingresos {money(net, { sign: true })}
               </T>
               {pairs > 0 && (
-                <View style={{ backgroundColor: color.lineSoft, borderRadius: 14, padding: space.md }}>
+                <View style={{ backgroundColor: color.violetSoft, borderRadius: 6, borderWidth: 2, borderColor: color.edge, padding: space.md }}>
                   <T v="label" style={{ color: color.ink }}>
                     {pairs} {pairs === 1 ? 'calza' : 'calzan'} con traspasos desde tus otras cuentas y {pairs === 1 ? 'quedará' : 'quedarán'} como &quot;entre mis cuentas&quot;.
                   </T>

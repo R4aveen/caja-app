@@ -5,17 +5,27 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useColorScheme, View } from 'react-native';
-import { color, font, setScheme } from '@/lib/theme';
+import { ReducedMotionConfig, ReduceMotion } from 'react-native-reanimated';
+import { setMasked } from '@/lib/format';
+import { loadPrefs, usePrefs } from '@/lib/prefs';
+import { color, font, setAppearance } from '@/lib/theme';
 
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 
 export default function RootLayout() {
-  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
-  setScheme(scheme);
+  const system = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const prefs = usePrefs();
+  const scheme = prefs.theme === 'system' ? system : prefs.theme;
+  setAppearance(scheme, prefs.accent);
+  setMasked(prefs.hideAmounts);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    void loadPrefs().finally(() => setReady(true));
+  }, []);
   const [loaded, error] = useFonts({
     Barlow_400Regular,
     Barlow_500Medium,
@@ -25,16 +35,17 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    if (loaded || error) SplashScreen.hideAsync();
-  }, [loaded, error]);
+    if ((loaded || error) && ready) SplashScreen.hideAsync();
+  }, [loaded, error, ready]);
 
-  if (!loaded && !error) return null;
+  if ((!loaded && !error) || !ready) return null;
 
   return (
     <QueryClientProvider client={queryClient}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      {/* La key vuelve a montar todo al cambiar de modo, para que cada pantalla tome la paleta nueva. */}
-      <View key={scheme} style={{ flex: 1, backgroundColor: color.concrete }}>
+      <ReducedMotionConfig mode={prefs.motion ? ReduceMotion.System : ReduceMotion.Always} />
+      {/* La key vuelve a montar todo al cambiar la apariencia, para que cada pantalla la tome. */}
+      <View key={`${scheme}-${prefs.accent}-${prefs.hideAmounts}`} style={{ flex: 1, backgroundColor: color.concrete }}>
       <Stack screenOptions={{ contentStyle: { backgroundColor: color.concrete } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen

@@ -1,18 +1,31 @@
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
+let masked = false;
+/** "Ocultar montos": todo lo que se muestra con money() y compact() sale tapado. */
+export const setMasked = (v: boolean) => {
+  masked = v;
+};
+export const isMasked = () => masked;
+
+/** 1234567 -> 1.234.567, para los campos donde se escribe (nunca se tapa). */
+export const digits = (n: number) =>
+  Math.round(Math.abs(n))
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
 /** $ 1.234.567 (sin depender de Intl, que no siempre trae es-CL en Android). */
 export function money(n: number | null | undefined, opts: { sign?: boolean } = {}): string {
   if (n === null || n === undefined || Number.isNaN(n)) return '—';
-  const abs = Math.round(Math.abs(n))
-    .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  if (masked) return '$ •••';
+  const abs = digits(n);
   const sign = n < 0 ? '-' : opts.sign && n > 0 ? '+' : '';
   return `${sign}$ ${abs}`;
 }
 
 /** 1,4 M / 295 mil, para ejes de gráficos. */
 export function compact(n: number): string {
+  if (masked) return '•••';
   const a = Math.abs(n);
   if (a >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.', ',')} M`;
   if (a >= 1_000) return `${Math.round(n / 1_000)} mil`;
@@ -131,4 +144,24 @@ export function categorize(description: string, isIncome: boolean, rules: { name
     } catch {}
   }
   return 'Otros pagos';
+}
+
+/** Datos para volver a anotar un movimiento, a partir de su descripción del banco. */
+export function repeatParams(m: { description: string; ingreso: number | null; egreso: number | null; account: string }) {
+  const income = !!m.ingreso && !m.egreso;
+  const d = m.description;
+  const known: [string, Kind][] = [
+    ['Pago:', 'pago'],
+    ['Traspaso A:', 'traspaso_a'],
+    ['Traspaso De:', 'traspaso_de'],
+  ];
+  const match = known.find(([prefix]) => d.startsWith(prefix));
+  const kind: Kind = match?.[1] ?? (income ? (d.includes('Sueldos') ? 'sueldo' : 'otro_ingreso') : 'otro_egreso');
+  return {
+    direction: income ? 'ingreso' : 'egreso',
+    kind,
+    name: kind === 'sueldo' ? '' : match ? d.slice(match[0].length) : d,
+    amount: String(Math.round(Math.abs(m.ingreso || m.egreso || 0))),
+    account: m.account,
+  };
 }

@@ -1,19 +1,22 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MovementRow } from '@/components/movement-row';
 import { PanelBackground, SalaryLinePanel, Skeleton, WeekBars } from '@/components/metro';
-import { Button, ErrorState, Group, Notice, Rule, Section, T, TextLink } from '@/components/ui';
+import { Button, Card, ErrorState, Group, Notice, Reveal, Rule, Section, T, TextLink } from '@/components/ui';
 import { ApiError, loadName, type Dashboard } from '@/lib/api';
 import { capitalize, longDate, money, shortDate, todayIso } from '@/lib/format';
+import { setPrefs, usePrefs } from '@/lib/prefs';
 import { useDashboard } from '@/lib/queries';
-import { color, font, greeting, radius, space } from '@/lib/theme';
+import { border, color, font, greeting, radius, space } from '@/lib/theme';
 
 export default function Today() {
   const q = useDashboard();
   const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
+  const prefs = usePrefs();
   const d = q.data;
 
   useEffect(() => {
@@ -28,15 +31,20 @@ export default function Today() {
       style={{ flex: 1, backgroundColor: color.concrete }}
       contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={color.line} />}>
-      <PanelBackground alert={over} style={{ borderBottomLeftRadius: 32, borderBottomRightRadius: 32 }}>
+      <PanelBackground alert={over}>
         <View style={{ paddingTop: insets.top + space.lg, paddingBottom: space.xl, paddingHorizontal: space.xl }}>
           <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center', gap: space.lg }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space.sm }}>
+              <Quick label={prefs.hideAmounts ? 'Mostrar montos' : 'Ocultar montos'} onPress={() => setPrefs({ hideAmounts: !prefs.hideAmounts })} />
+              <Quick label="Actualizar" onPress={() => void q.refetch()} />
+              <Quick label="Ajustes" onPress={() => router.push('/ajustes')} />
+            </View>
             <View style={{ gap: 2 }}>
-              <T v="title" style={{ color: '#fff', fontSize: 28, lineHeight: 32 }}>
+              <T v="title" style={{ color: color.panelInk, fontSize: 32, lineHeight: 36 }}>
                 {greeting()}
                 {name ? `, ${name}` : ''}
               </T>
-              <T v="label" style={{ color: color.panelSoft }}>
+              <T v="label" style={{ color: color.panelSoft, fontFamily: font.bodyBold }}>
                 {capitalize(longDate(d?.today ?? todayIso()))}
               </T>
             </View>
@@ -46,9 +54,22 @@ export default function Today() {
       </PanelBackground>
 
       <View style={{ width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: space.xl, paddingTop: space.xl, gap: space.xxl }}>
-        {q.error ? <Problem error={q.error} retry={() => void q.refetch()} /> : d ? <Body d={d} /> : <BodySkeleton />}
+        {q.error ? <Problem error={q.error} retry={() => void q.refetch()} /> : d ? <Reveal i={1} gap={space.xxl}><Body d={d} /></Reveal> : <BodySkeleton />}
       </View>
     </ScrollView>
+  );
+}
+
+function Quick({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => ({ minHeight: 36, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.field, borderWidth: border, borderColor: color.edge, backgroundColor: pressed ? color.lineSoft : color.surface })}>
+      <T v="label" style={{ color: color.ink, fontFamily: font.bodyBold }}>
+        {label}
+      </T>
+    </Pressable>
   );
 }
 
@@ -75,20 +96,20 @@ function Panel({ d, spentToday }: { d: Dashboard; spentToday: number }) {
   return (
     <>
       <View style={{ gap: 2, paddingTop: space.sm }}>
-        <T v="body" style={{ color: '#fff', fontFamily: font.bodyMedium }}>
+        <T v="body" style={{ color: color.panelInk, fontFamily: font.bodyBold }}>
           {left >= 0 ? 'Te quedan para hoy' : 'Hoy te pasaste por'}
         </T>
-        <T v="hero" style={{ color: left >= 0 ? '#fff' : color.panelShort }} adjustsFontSizeToFit numberOfLines={1}>
+        <T v="hero" style={{ color: left >= 0 ? color.panelInk : color.panelShort }} adjustsFontSizeToFit numberOfLines={1}>
           {money(Math.abs(left))}
         </T>
-        <T v="label" style={{ color: '#fff' }}>
+        <T v="label" style={{ color: color.panelInk }}>
           {mood(left, b.perDay)}
         </T>
       </View>
 
       <View style={{ gap: space.sm }} accessible accessibilityLabel={`Hoy llevas ${money(spentToday)} de ${money(b.perDay)}`}>
-        <View style={{ height: 10, borderRadius: radius.pill, backgroundColor: color.panelTrack, overflow: 'hidden' }}>
-          <View style={{ width: `${share * 100}%`, height: '100%', borderRadius: radius.pill, backgroundColor: left >= 0 ? '#fff' : color.panelShort }} />
+        <View style={{ height: 16, borderRadius: 4, borderWidth: border, borderColor: color.edge, backgroundColor: color.surface, overflow: 'hidden' }}>
+          <Bar share={share} c={left >= 0 ? color.line : color.short} />
         </View>
         <T v="small" style={{ color: color.panelSoft }}>
           Llevas {money(spentToday)} de tus {money(b.perDay)} diarios
@@ -113,12 +134,16 @@ function Body({ d }: { d: Dashboard }) {
 
   return (
     <>
-      <View style={{ flexDirection: 'row' }}>
-        <Figure label="Saldo total" value={money(b.saldo)} />
-        <Divider />
-        <Figure label="Tu ritmo diario" value={money(b.normalPerDay)} />
-        <Divider />
-        <Figure label="Margen diario" value={money(b.margin, { sign: true })} tint={short ? color.short : color.enough} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
+        <Stat label="Saldo total" value={money(b.saldo)} hint={d.lastMovement ? `Último movimiento ${shortDate(d.lastMovement)}` : undefined} />
+        <Stat
+          label="Libre hasta el sueldo"
+          value={money(b.available)}
+          hint={`${b.daysLeft} ${b.daysLeft === 1 ? 'día' : 'días'}, ${money(b.perWeek)} por semana`}
+          tint={color.line}
+        />
+        <Stat label="Tu ritmo diario" value={money(b.normalPerDay)} hint={b.cushion ? `Con colchón de ${money(b.cushion)}` : undefined} />
+        <Stat label="Margen diario" value={money(b.margin, { sign: true })} tint={short ? color.short : color.enough} hint={short ? 'Te falta' : 'Te sobra'} />
       </View>
 
       {short ? (
@@ -135,11 +160,13 @@ function Body({ d }: { d: Dashboard }) {
         <Section title="Tus cuentas">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             {accounts.map((a) => (
-              <View key={a.name} style={{ flexGrow: 1, minWidth: '30%', backgroundColor: color.surface, borderRadius: radius.field, padding: space.md, gap: 2 }}>
-                <T v="small">{a.name}</T>
-                <T v="figure" style={{ fontSize: 20, color: a.saldo < 0 ? color.short : color.ink }} adjustsFontSizeToFit numberOfLines={1}>
-                  {money(a.saldo)}
-                </T>
+              <View key={a.name} style={{ flexGrow: 1, minWidth: '30%' }}>
+                <Card style={{ padding: space.md, gap: 2 }}>
+                  <T v="small">{a.name}</T>
+                  <T v="figure" style={{ fontSize: 20, color: a.saldo < 0 ? color.short : color.ink }} adjustsFontSizeToFit numberOfLines={1}>
+                    {money(a.saldo)}
+                  </T>
+                </Card>
               </View>
             ))}
           </View>
@@ -153,8 +180,8 @@ function Body({ d }: { d: Dashboard }) {
               <View key={f.name + i}>
                 {i > 0 && <Rule />}
                 <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: space.md, gap: space.md }}>
-                  <View style={{ width: 44, alignItems: 'center' }}>
-                    <T v="figure" style={{ fontSize: 22, lineHeight: 24, color: color.line }}>
+                  <View style={{ width: 46, paddingVertical: 4, alignItems: 'center', backgroundColor: color.violetSoft, borderColor: color.edge, borderWidth: 1.5, borderRadius: 4 }}>
+                    <T v="figure" style={{ fontSize: 22, lineHeight: 24, color: color.ink }}>
                       {f.nextDate ? Number(f.nextDate.slice(8, 10)) : f.day}
                     </T>
                     <T v="small">{f.nextDate ? shortDate(f.nextDate).split(' ')[1] : ''}</T>
@@ -170,8 +197,9 @@ function Body({ d }: { d: Dashboard }) {
             ))}
           </Group>
         ) : (
-          <Pressable onPress={() => router.push('/fijos')} accessibilityRole="button" style={{ backgroundColor: color.lineSoft, borderRadius: radius.sheet, padding: space.lg, gap: 4 }}>
-            <T v="strong" style={{ color: color.line }}>
+          <Pressable onPress={() => router.push('/fijos')} accessibilityRole="button">
+          <Card bg={color.violetSoft} style={{ padding: space.lg, gap: 4 }}>
+            <T v="strong">
               {d.fixed?.items.length ? 'Ya pagaste todos tus gastos fijos de este ciclo' : 'Anota tus gastos fijos'}
             </T>
             <T v="label">
@@ -179,6 +207,7 @@ function Body({ d }: { d: Dashboard }) {
                 ? 'Nada pendiente hasta el próximo sueldo.'
                 : 'Arriendo, planes, suscripciones: se descuentan de tu diario hasta que los pagues.'}
             </T>
+          </Card>
           </Pressable>
         )}
       </Section>
@@ -222,18 +251,29 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
   );
 }
 
-function Figure({ label, value, tint = color.ink }: { label: string; value: string; tint?: string }) {
+function Stat({ label, value, tint = color.ink, hint }: { label: string; value: string; tint?: string; hint?: string }) {
   return (
-    <View style={{ flex: 1, gap: 2 }}>
-      <T v="label">{label}</T>
-      <T v="figure" style={{ color: tint, fontSize: 22 }} adjustsFontSizeToFit numberOfLines={1}>
-        {value}
-      </T>
+    <View style={{ flexBasis: '47%', flexGrow: 1 }}>
+      <Card style={{ padding: space.md, gap: 2 }}>
+        <T v="label">{label}</T>
+        <T v="figure" style={{ color: tint, fontSize: 24 }} adjustsFontSizeToFit numberOfLines={1}>
+          {value}
+        </T>
+        {hint ? <T v="small" numberOfLines={2}>{hint}</T> : null}
+      </Card>
     </View>
   );
 }
 
-const Divider = () => <View style={{ width: 1, backgroundColor: color.rule, marginHorizontal: space.md }} />;
+/** Relleno del medidor de hoy: se llena al abrir. */
+function Bar({ share, c }: { share: number; c: string }) {
+  const p = useSharedValue(0);
+  useEffect(() => {
+    p.value = withTiming(share, { duration: 800, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System });
+  }, [p, share]);
+  const a = useAnimatedStyle(() => ({ width: `${p.value * 100}%` }));
+  return <Animated.View style={[{ height: '100%', backgroundColor: c, borderRightWidth: share > 0 ? 2 : 0, borderColor: color.edge }, a]} />;
+}
 
 function PanelSkeleton() {
   return (

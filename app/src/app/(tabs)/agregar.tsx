@@ -1,12 +1,12 @@
-import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import { Bullet } from '@/components/metro';
-import { Button, Choice, Field, Group, Notice, Screen, T, TextLink } from '@/components/ui';
+import { Button, Choice, Field, Group, Notice, PageTitle, Screen, T, TextLink } from '@/components/ui';
 import {
   addDays,
   categorize,
+  digits,
   money,
   parseChileanDate,
   previewDescription,
@@ -15,6 +15,7 @@ import {
   type Kind,
 } from '@/lib/format';
 import { ACCOUNTS } from '@/lib/api';
+import { buzz, usePrefs } from '@/lib/prefs';
 import { useAddMovements, useDashboard, useMovements } from '@/lib/queries';
 import { color, font, radius, size, space } from '@/lib/theme';
 
@@ -34,20 +35,29 @@ const KINDS: Record<Exclude<Direction, 'interno'>, { value: Kind; label: string;
   ],
 };
 
+type Prefill = { kind?: Kind; direction?: Direction; name?: string; amount?: string; account?: string; n?: string };
+
 export default function AddMovement() {
+  const p = useLocalSearchParams<Prefill>();
+  // La key rellena el formulario de nuevo cada vez que se pide "repetir".
+  return <Form key={p.n ?? ''} initial={p} />;
+}
+
+function Form({ initial }: { initial: Prefill }) {
   const dash = useDashboard();
   const all = useMovements();
   const save = useAddMovements();
 
-  const [direction, setDirection] = useState<Direction>('egreso');
-  const [kind, setKind] = useState<Kind>('pago');
-  const [amountText, setAmountText] = useState('');
-  const [name, setName] = useState('');
+  const [direction, setDirection] = useState<Direction>(initial.direction ?? 'egreso');
+  const [kind, setKind] = useState<Kind>(initial.kind ?? 'pago');
+  const [amountText, setAmountText] = useState(initial.amount ?? '');
+  const [name, setName] = useState(initial.name ?? '');
   const [when, setWhen] = useState<When>('hoy');
   const [dateText, setDateText] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
-  const [account, setAccount] = useState(ACCOUNTS[0]);
-  const [toAccount, setToAccount] = useState(ACCOUNTS[1]);
+  const preferred = usePrefs().account;
+  const [account, setAccount] = useState(initial.account && ACCOUNTS.includes(initial.account) ? initial.account : preferred);
+  const [toAccount, setToAccount] = useState(ACCOUNTS.find((a) => a !== preferred) ?? ACCOUNTS[1]);
 
   const internal = direction === 'interno';
   const kinds = KINDS[internal ? 'egreso' : direction];
@@ -92,12 +102,12 @@ export default function AddMovement() {
       await save.mutateAsync([
         internal ? { date, kind: 'interno', name: '', amount, account, toAccount } : { date, kind: kindInfo.value, name, amount, account },
       ]);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      buzz(true);
       setSaved(internal ? `${money(amount)} de ${account} a ${toAccount}, ${shortDate(date)}.` : `${money(amount)} en ${description}, ${shortDate(date)}.`);
       setAmountText('');
       setName('');
     } catch {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      buzz(false);
     }
   };
 
@@ -106,7 +116,7 @@ export default function AddMovement() {
 
   return (
     <Screen>
-      <T v="title">Agregar</T>
+      <PageTitle>Agregar</PageTitle>
 
       <Choice
         options={[
@@ -116,7 +126,7 @@ export default function AddMovement() {
         ]}
         value={direction}
         onChange={changeDirection}
-        tint={direction === 'egreso' ? color.ink : direction === 'ingreso' ? color.enough : color.between}
+        tint={direction === 'egreso' ? color.short : direction === 'ingreso' ? color.enough : color.between}
       />
 
       <View style={{ gap: space.xs }}>
@@ -126,7 +136,7 @@ export default function AddMovement() {
             $
           </T>
           <TextInput
-            value={amount ? money(amount).replace('$ ', '') : amountText}
+            value={amount ? digits(amount) : amountText}
             onChangeText={(t) => setAmountText(t.replace(/\D/g, ''))}
             keyboardType="number-pad"
             placeholder="0"
@@ -141,9 +151,9 @@ export default function AddMovement() {
               key={v}
               onPress={() => setAmountText(String(amount + v))}
               accessibilityRole="button"
-              accessibilityLabel={`Sumar ${money(v)}`}
-              style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: pressed ? color.track : color.surface })}>
-              <T v="label" style={{ color: color.line, fontFamily: font.bodyBold }}>+{money(v).replace('$ ', '')}</T>
+              accessibilityLabel={`Sumar ${digits(v)} pesos`}
+              style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: color.edge, backgroundColor: pressed ? color.track : color.surface, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
+              <T v="label" style={{ color: color.line, fontFamily: font.bodyBold }}>+{digits(v)}</T>
             </Pressable>
           ))}
           {amount > 0 && (
@@ -177,7 +187,7 @@ export default function AddMovement() {
         <>
           <View style={{ gap: space.sm }}>
             <T v="label">Tipo</T>
-            <Choice options={kinds.map((k) => ({ value: k.value, label: k.label }))} value={kindInfo.value} onChange={setKind} />
+            <Choice options={kinds.map((k) => ({ value: k.value, label: k.label }))} value={kindInfo.value} onChange={setKind} tint={color.violet} />
           </View>
 
           <View style={{ gap: space.sm }}>
@@ -185,7 +195,7 @@ export default function AddMovement() {
             {suggestions.length > 0 && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                 {suggestions.map((s) => (
-                  <Pressable key={s} onPress={() => setName(s)} style={{ paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.surface }} accessibilityRole="button" accessibilityLabel={`Usar ${s}`}>
+                  <Pressable key={s} onPress={() => setName(s)} style={({ pressed }) => ({ paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: color.edge, backgroundColor: pressed ? color.violetSoft : color.surface })} accessibilityRole="button" accessibilityLabel={`Usar ${s}`}>
                     <T v="small" style={{ color: color.ink, fontSize: size.sm }}>{s}</T>
                   </Pressable>
                 ))}
@@ -195,7 +205,7 @@ export default function AddMovement() {
 
           <View style={{ gap: space.sm }}>
             <T v="label">Cuenta</T>
-            <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={account} onChange={setAccount} tint={color.ink} />
+            <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={account} onChange={setAccount} tint={color.line} />
           </View>
         </>
       )}
@@ -210,7 +220,7 @@ export default function AddMovement() {
           ]}
           value={when}
           onChange={setWhen}
-          tint={color.ink}
+          tint={color.line}
         />
         {when === 'otra' && (
           <Field label="Día" placeholder="28/11/2026" value={dateText} onChangeText={setDateText} keyboardType="numbers-and-punctuation" error={errors.date} />

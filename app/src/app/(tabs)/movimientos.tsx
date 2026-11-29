@@ -1,22 +1,32 @@
+import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import { MonthSwitcher } from '@/components/metro';
 import { MovementRow } from '@/components/movement-row';
-import { Choice, ErrorState, Field, Group, Loading, Rule, Screen, T } from '@/components/ui';
-import { capitalize, displayName, longDate, money } from '@/lib/format';
+import { Button, Choice, ErrorState, Field, Group, Loading, PageTitle, Rule, Screen, T } from '@/components/ui';
+import type { Movement } from '@/lib/api';
+import { capitalize, displayName, longDate, money, repeatParams } from '@/lib/format';
+import { exportCsv } from '@/lib/export';
 import { useDashboard, useMovements } from '@/lib/queries';
 import { color, font, space } from '@/lib/theme';
 
 type Filter = 'todos' | 'gastos' | 'ingresos' | 'internos';
 
 export default function Movements() {
+  const p = useLocalSearchParams<{ q?: string; month?: string; n?: string }>();
+  // La key reinicia los filtros cuando se llega desde Análisis con otra categoría.
+  return <List key={p.n ?? ''} initialSearch={p.q} initialMonth={p.month} />;
+}
+
+function List({ initialSearch = '', initialMonth }: { initialSearch?: string; initialMonth?: string }) {
+  const [open, setOpen] = useState<number | null>(null);
   const dash = useDashboard();
   const months = dash.data?.months.map((m) => m.month) ?? [];
-  const [month, setMonth] = useState<string | undefined>();
+  const [month, setMonth] = useState<string | undefined>(initialMonth);
   const current = month ?? months.at(-1);
   const q = useMovements(current);
   const [filter, setFilter] = useState<Filter>('todos');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [account, setAccount] = useState('todas');
   const used = (dash.data?.accounts ?? []).filter((a) => a.count > 0).map((a) => a.name);
 
@@ -40,7 +50,7 @@ export default function Movements() {
 
   return (
     <Screen refresh={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={color.line} />}>
-      <T v="title">Movimientos</T>
+      <PageTitle>Movimientos</PageTitle>
 
       <MonthSwitcher months={months} value={current} onChange={setMonth} />
 
@@ -55,7 +65,7 @@ export default function Movements() {
           ]}
           value={filter}
           onChange={setFilter}
-          tint={color.ink}
+          tint={color.line}
         />
         {used.length > 1 && (
           <Choice options={[{ value: 'todas', label: 'Todas las cuentas' }, ...used.map((a) => ({ value: a, label: a }))]} value={account} onChange={setAccount} tint={color.between} />
@@ -73,6 +83,11 @@ export default function Movements() {
           <T v="label">
             {groups.reduce((n, [, l]) => n + l.length, 0)} movimientos, {money(totalOut)} en gastos
           </T>
+          <Button
+            label="Exportar lo que ves (CSV)"
+            kind="quiet"
+            onPress={() => void exportCsv(`caja-${current ?? 'movimientos'}.csv`, groups.flatMap(([, l]) => l)).catch(() => {})}
+          />
           {groups.map(([day, list]) => (
             <View key={day} style={{ gap: space.sm }}>
               <T v="label" style={{ fontFamily: font.bodyBold, color: color.ink }}>
@@ -82,7 +97,8 @@ export default function Movements() {
                 {list.map((m, i) => (
                   <View key={`${m.row}-${i}`}>
                     {i > 0 && <Rule />}
-                    <MovementRow m={m} order={order} showDate={false} showAccount={used.length > 1} />
+                    <MovementRow m={m} order={order} showDate={false} showAccount={used.length > 1} onPress={() => setOpen(open === m.row ? null : m.row)} />
+                    {open === m.row && <Detail m={m} />}
                   </View>
                 ))}
               </Group>
@@ -91,5 +107,20 @@ export default function Movements() {
         </>
       )}
     </Screen>
+  );
+}
+
+/** Detalle de un movimiento, con atajo para anotar otro igual. */
+function Detail({ m }: { m: Movement }) {
+  const repeat = () => router.push({ pathname: '/agregar', params: { ...repeatParams(m), n: String(Date.now()) } });
+  return (
+    <View style={{ gap: space.sm, paddingBottom: space.md }}>
+      <T v="label">{m.description}</T>
+      <T v="small">
+        {m.category}
+        {m.account ? `, en ${m.account}` : ''}
+      </T>
+      {!m.internal && <Button label="Repetir con fecha de hoy" kind="quiet" onPress={repeat} />}
+    </View>
   );
 }

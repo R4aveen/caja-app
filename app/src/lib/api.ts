@@ -1,6 +1,5 @@
-import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
 import type { Kind } from './format';
+import { store } from './storage';
 
 export interface Movement {
   row: number;
@@ -129,11 +128,6 @@ export interface Connection {
   key: string;
 }
 
-const store = {
-  get: (k: string) => (Platform.OS === 'web' ? Promise.resolve(localStorage.getItem(k)) : SecureStore.getItemAsync(k)),
-  set: (k: string, v: string) => (Platform.OS === 'web' ? Promise.resolve(localStorage.setItem(k, v)) : SecureStore.setItemAsync(k, v)),
-};
-
 export async function loadConnection(): Promise<Connection | null> {
   const [url, key] = await Promise.all([store.get(KEY_URL), store.get(KEY_TOKEN)]);
   return url && key ? { url, key } : null;
@@ -142,6 +136,8 @@ export async function loadConnection(): Promise<Connection | null> {
 export async function saveConnection(c: Connection) {
   await Promise.all([store.set(KEY_URL, c.url.trim().replace(/\/+$/, '')), store.set(KEY_TOKEN, c.key.trim())]);
 }
+
+export const clearConnection = () => Promise.all([store.set(KEY_URL, ''), store.set(KEY_TOKEN, '')]);
 
 export const loadName = () => store.get(KEY_NAME).then((n) => n ?? '');
 export const saveName = (n: string) => store.set(KEY_NAME, n.trim());
@@ -183,5 +179,6 @@ export const api = {
     request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account, commit: true }) }),
   saveFixed: (items: FixedExpense[]) => request<FixedSummary>('/fixed', { method: 'PUT', body: JSON.stringify({ items }) }),
   settings: (s: Partial<Settings>) => request<{ settings: Settings }>('/settings', { method: 'PUT', body: JSON.stringify(s) }),
+  pair: () => request<{ paired: number }>('/pair', { method: 'POST' }),
   test: (conn: Connection) => request<Dashboard>('/dashboard', {}, conn),
 };

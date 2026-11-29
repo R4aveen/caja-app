@@ -1,7 +1,8 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import { CategoryBars, DailyStrip, MonthColumns, ProjectionChart } from '@/components/charts';
-import { ErrorState, Group, Loading, Rule, Screen, Section, T } from '@/components/ui';
+import { ErrorState, Group, Loading, PageTitle, Rule, Screen, Section, T } from '@/components/ui';
 import { inSentence, money, percent, shortDate } from '@/lib/format';
 import { MonthSwitcher } from '@/components/metro';
 import { useDashboard } from '@/lib/queries';
@@ -12,8 +13,8 @@ export default function Analysis() {
   const q = useDashboard(month);
   const refresh = <RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={color.line} />;
 
-  if (q.isPending) return <Screen><T v="title">Análisis</T><Loading /></Screen>;
-  if (q.error) return <Screen refresh={refresh}><T v="title">Análisis</T><ErrorState message={q.error.message} onRetry={() => void q.refetch()} /></Screen>;
+  if (q.isPending) return <Screen><PageTitle>Análisis</PageTitle><Loading /></Screen>;
+  if (q.error) return <Screen refresh={refresh}><PageTitle>Análisis</PageTitle><ErrorState message={q.error.message} onRetry={() => void q.refetch()} /></Screen>;
 
   const d = q.data;
   const m = d.month;
@@ -22,7 +23,7 @@ export default function Analysis() {
 
   return (
     <Screen refresh={refresh}>
-      <T v="title">Análisis</T>
+      <PageTitle>Análisis</PageTitle>
 
       <MonthSwitcher months={d.months.map((x) => x.month)} value={m?.month} onChange={setMonth} />
 
@@ -46,7 +47,12 @@ export default function Analysis() {
           )}
 
           <Section title="En qué se fue">
-            <CategoryBars items={m.categories} order={d.categories} />
+            <T v="small">Toca una categoría para ver sus movimientos.</T>
+            <CategoryBars
+              items={m.categories}
+              order={d.categories}
+              onPress={(name) => router.push({ pathname: '/movimientos', params: { q: name, month: m.month, n: String(Date.now()) } })}
+            />
           </Section>
 
           <Section title="Compras por día">

@@ -1,14 +1,25 @@
-import { useState } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
-import { compact, money, monthShort, percent, shortDate } from '@/lib/format';
+import { useEffect, useState } from 'react';
+import { Pressable, View, type LayoutChangeEvent } from 'react-native';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import { compact, money, monthName, monthShort, percent, shortDate } from '@/lib/format';
 import { categoryColor, color, font, space } from '@/lib/theme';
-import { Bullet } from './metro';
+import { Bullet, GrowBar } from './metro';
 import { LineDot, T } from './ui';
 
 function useWidth(initial = 320) {
   const [w, setW] = useState(initial);
   return [w, (e: LayoutChangeEvent) => setW(Math.max(200, e.nativeEvent.layout.width))] as const;
+}
+
+/** Relleno de barra horizontal que se estira al aparecer. */
+function Fill({ pct, c }: { pct: number; c: string }) {
+  const p = useSharedValue(0);
+  useEffect(() => {
+    p.value = withTiming(pct, { duration: 650, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System });
+  }, [p, pct]);
+  const a = useAnimatedStyle(() => ({ width: `${p.value * 100}%` }));
+  return <Animated.View style={[{ height: '100%', backgroundColor: c }, a]} />;
 }
 
 /** Barras horizontales por categoría, con el color de línea de cada una. */
@@ -29,10 +40,16 @@ export function CategoryBars({
       {visible.map((i) => {
         const c = categoryColor(i.name, order);
         return (
-          <View key={i.name} style={{ gap: 6 }} accessible accessibilityLabel={`${i.name}: ${money(i.total)}, ${percent(i.share)} del gasto`}>
+          <Pressable
+            key={i.name}
+            disabled={!onPress}
+            onPress={() => onPress?.(i.name)}
+            style={({ pressed }) => ({ gap: 6, opacity: pressed ? 0.6 : 1 })}
+            accessibilityRole={onPress ? 'button' : undefined}
+            accessibilityLabel={`${i.name}: ${money(i.total)}, ${percent(i.share)} del gasto`}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
               <Bullet category={i.name} order={order} s={26} />
-              <T v="body" style={{ flex: 1 }} numberOfLines={1} onPress={onPress ? () => onPress(i.name) : undefined}>
+              <T v="body" style={{ flex: 1 }} numberOfLines={1}>
                 {i.name}
               </T>
               <T v="strong" style={{ fontVariant: ['tabular-nums'] }}>
@@ -40,14 +57,14 @@ export function CategoryBars({
               </T>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: 34 }}>
-              <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: color.rule }}>
-                <View style={{ width: `${(i.total / max) * 100}%`, height: 6, borderRadius: 3, backgroundColor: c }} />
+              <View style={{ flex: 1, height: 12, borderRadius: 3, borderWidth: 1.5, borderColor: color.edge, backgroundColor: color.sunken, overflow: 'hidden' }}>
+                <Fill pct={i.total / max} c={c} />
               </View>
               <T v="small" style={{ width: 44, textAlign: 'right' }}>
                 {percent(i.share)}
               </T>
             </View>
-          </View>
+          </Pressable>
         );
       })}
     </View>
@@ -68,9 +85,9 @@ export function DailyStrip({ daily, limit }: { daily: number[]; limit: number })
       <Svg width={w} height={h + 18} accessibilityLabel={`${over} días gastaste más de ${money(limit)}`}>
         {daily.map((v, i) => {
           const bh = v ? Math.max(2, (v / max) * h) : 0;
-          return <Rect key={i} x={i * (bw + gap)} y={h - bh} width={bw} height={bh} rx={Math.min(2, bw / 2)} fill={v > limit ? color.short : color.ink} opacity={v > limit ? 1 : 0.75} />;
+          return <GrowBar key={i} x={i * (bw + gap)} base={h} width={bw} height={bh} rx={1.5} delay={i} fill={v > limit ? color.short : color.violet} opacity={v > limit ? 1 : 0.85} />;
         })}
-        {limit > 0 && <Line x1={0} x2={w} y1={ly} y2={ly} stroke={color.line} strokeWidth={1.5} strokeDasharray="4 4" />}
+        {limit > 0 && <Line x1={0} x2={w} y1={ly} y2={ly} stroke={color.edge} strokeWidth={1.5} strokeDasharray="4 4" />}
         {[1, 8, 15, 22, daily.length].map((d) => (
           <SvgText key={d} x={(d - 1) * (bw + gap) + bw / 2} y={h + 14} fontSize={11} fontFamily={font.body} fill={color.inkFaint} textAnchor="middle">
             {d}
@@ -95,6 +112,7 @@ export function MonthColumns({ months, selected, onSelect }: { months: { month: 
   const bw = Math.min(26, slot / 3.2);
   return (
     <View onLayout={onLayout} style={{ gap: space.sm }}>
+      <View>
       <Svg width={w} height={h + 34}>
         <G transform="translate(0, 12)">
         {[0.5, 1].map((f) => (
@@ -111,9 +129,10 @@ export function MonthColumns({ months, selected, onSelect }: { months: { month: 
           const he = (m.egresos / max) * h;
           const on = m.month === selected;
           return (
-            <G key={m.month} onPress={onSelect ? () => onSelect(m.month) : undefined}>
-              <Rect x={cx - bw - 2} y={h - hi} width={bw} height={hi} rx={3} fill={color.enough} />
-              <Rect x={cx + 2} y={h - he} width={bw} height={he} rx={3} fill={m.egresos > m.ingresos ? color.short : color.ink} />
+            <G key={m.month}>
+              {on && <Rect x={cx - slot / 2 + 2} y={-8} width={slot - 4} height={h + 34} rx={4} fill={color.lineSoft} />}
+              <GrowBar x={cx - bw - 2} base={h} width={bw} height={hi} rx={3} delay={i} fill={color.enough} />
+              <GrowBar x={cx + 2} base={h} width={bw} height={he} rx={3} delay={i} fill={m.egresos > m.ingresos ? color.short : color.violet} />
               <SvgText x={cx} y={h + 16} fontSize={13} fontFamily={on ? font.bodyBold : font.body} fill={on ? color.ink : color.inkSoft} textAnchor="middle">
                 {monthShort(m.month)}
               </SvgText>
@@ -122,9 +141,21 @@ export function MonthColumns({ months, selected, onSelect }: { months: { month: 
         })}
         </G>
       </Svg>
-      <View style={{ flexDirection: 'row', gap: space.lg }}>
+      {onSelect &&
+        months.map((m, i) => (
+          <Pressable
+            key={m.month}
+            onPress={() => onSelect(m.month)}
+            accessibilityRole="button"
+            accessibilityLabel={`Ver ${monthName(m.month)}`}
+            accessibilityState={{ selected: m.month === selected }}
+            style={{ position: 'absolute', top: 0, bottom: 0, left: axis + slot * i, width: slot }}
+          />
+        ))}
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
         <Legend c={color.enough} label="Ingresos" />
-        <Legend c={color.ink} label="Egresos" />
+        <Legend c={color.violet} label="Egresos" />
         <Legend c={color.short} label="Gastaste más de lo que entró" />
       </View>
     </View>
@@ -159,12 +190,12 @@ export function ProjectionChart({ points, cutLabel }: { points: { label: string;
     <View onLayout={onLayout} style={{ gap: space.sm }}>
       <Svg width={w} height={h + 20}>
         {min < 0 && <Line x1={0} x2={w - right} y1={y(0)} y2={y(0)} stroke={color.short} strokeWidth={1} strokeDasharray="3 3" />}
-        <Path d={path('withCut')} stroke={color.enough} strokeWidth={4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        <Path d={path('base')} stroke={color.line} strokeWidth={4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        <Path d={path('withCut')} stroke={color.enough} strokeWidth={4} fill="none" strokeLinecap="square" strokeLinejoin="miter" />
+        <Path d={path('base')} stroke={color.violet} strokeWidth={4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
         {points.map((p, i) => (
           <G key={i}>
-            <Circle cx={x(i)} cy={y(p.withCut)} r={4} fill="#fff" stroke={color.enough} strokeWidth={2.5} />
-            <Circle cx={x(i)} cy={y(p.base)} r={4} fill="#fff" stroke={color.line} strokeWidth={2.5} />
+            <Rect x={x(i) - 4.5} y={y(p.withCut) - 4.5} width={9} height={9} rx={2} fill={color.surface} stroke={color.enough} strokeWidth={2.5} />
+            <Rect x={x(i) - 4.5} y={y(p.base) - 4.5} width={9} height={9} rx={2} fill={color.surface} stroke={color.violet} strokeWidth={2.5} />
           </G>
         ))}
         {last && (
@@ -172,7 +203,7 @@ export function ProjectionChart({ points, cutLabel }: { points: { label: string;
             <SvgText x={w - right + 8} y={y(last.withCut) + 4} fontSize={13} fontFamily={font.bodyBold} fill={color.enough}>
               {compact(last.withCut)}
             </SvgText>
-            <SvgText x={w - right + 8} y={y(last.base) + 4} fontSize={13} fontFamily={font.bodyBold} fill={color.line}>
+            <SvgText x={w - right + 8} y={y(last.base) + 4} fontSize={13} fontFamily={font.bodyBold} fill={color.violet}>
               {compact(last.base)}
             </SvgText>
           </>
@@ -186,7 +217,7 @@ export function ProjectionChart({ points, cutLabel }: { points: { label: string;
         )}
       </Svg>
       <View style={{ flexDirection: 'row', gap: space.lg, flexWrap: 'wrap' }}>
-        <Legend c={color.line} label="Si sigues igual" />
+        <Legend c={color.violet} label="Si sigues igual" />
         <Legend c={color.enough} label={cutLabel} />
       </View>
     </View>
