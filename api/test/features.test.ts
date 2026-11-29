@@ -138,3 +138,12 @@ describe('presupuesto desde el sueldo', () => {
     expect(c).toMatchObject({ income: 1000000, spent: 240000, purchases: 40000, left: 760000, days: 5, available: 510000, perDay: 19615, pace: 8000 });
   });
 });
+
+describe('día de pago', () => {
+  it('toma el último inicio de ciclo que ya pasó, no la fecha de hoy', async () => {
+    const { lastPayday } = await import('../src/service.js');
+    expect(lastPayday(['2026-09-25', '2026-10-23', '2026-11-25'], '2026-11-29')).toBe('2026-11-25');
+    expect(lastPayday(['2026-11-25', '2026-12-25'], '2026-11-29')).toBe('2026-11-25');
+    expect(lastPayday([], '2026-11-29')).toBeNull();
+  });
+});

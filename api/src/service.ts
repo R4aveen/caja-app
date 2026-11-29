@@ -255,7 +255,14 @@ export async function dashboardData(month?: string, base: BudgetBase = 'ciclo') 
       };
     }),
     settings,
-    budget: budgetOf(b, base, { movements, people, today, saldo }),
+    budget: budgetOf(b, base, {
+      movements,
+      people,
+      today,
+      saldo,
+      // último día de pago: el inicio de ciclo más reciente que no sea futuro (Estadísticas!B30:B35)
+      payday: lastPayday(cycles.map((c) => num(c[1] ?? null)).filter((n): n is number => n !== null).map(serialToIso), today),
+    }),
     fixed: {
       monthly: num(fixedTotals[0]?.[0] ?? null) ?? 0,
       pending: num(fixedTotals[1]?.[0] ?? null) ?? 0,
@@ -321,10 +328,16 @@ export interface NewMovement {
  * Presupuesto del día. "ciclo" (por defecto): desde el último sueldo hasta hoy, sin depender de la historia.
  * "saldo": el de la planilla (Estadísticas), que usa el saldo total de todas las cuentas.
  */
-function budgetOf(b: Cell[], base: BudgetBase, ctx: { movements: Movement[]; people: PeopleAnalysis; today: string; saldo: number }) {
+/** El inicio de ciclo más reciente que ya llegó. Estadísticas!G6 es "hoy", no el día de pago. */
+export function lastPayday(starts: string[], today: string): string | null {
+  const past = starts.filter((d) => d <= today).sort();
+  return past.at(-1) ?? null;
+}
+
+function budgetOf(b: Cell[], base: BudgetBase, ctx: { movements: Movement[]; people: PeopleAnalysis; today: string; saldo: number; payday: string | null }) {
   const sheet = {
     nextPayday: num(b[0]) !== null ? serialToIso(num(b[0])!) : null,
-    from: num(b[1]) !== null ? serialToIso(num(b[1])!) : null,
+    from: ctx.payday,
     daysLeft: num(b[2]) ?? 0,
     saldo: num(b[3]) ?? ctx.saldo,
     cushion: num(b[4]) ?? 0,

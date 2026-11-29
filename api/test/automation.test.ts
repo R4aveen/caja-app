@@ -21,6 +21,7 @@ vi.mock('../src/sheets.js', () => ({
       if (r.startsWith("'Caja'!A8:H")) return rows;
       if (r === "'Caja'!A8:A") return rows.map((x) => [x[0]]);
       if (r.includes('G5:G15')) return [[46381], [46351], [25], [500000], [0], [250000], [10000], [70000], [10000], [0], [0]];
+      if (r.includes('A30:K35')) return [[1, 46351, '']]; // ciclo en curso desde el 25/11
       return [];
     }),
   ),
