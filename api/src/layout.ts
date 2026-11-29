@@ -42,3 +42,6 @@ export const FIXED = {
   inputs: "'Gastos fijos'!A8:E47",
   maxRows: 40,
 };
+
+/** Préstamos, compartidos y devoluciones: id del movimiento | tipo | persona | mi parte | nota */
+export const TAGS = { title: 'Etiquetas', range: "'Etiquetas'!A2:E", firstRow: 2 };

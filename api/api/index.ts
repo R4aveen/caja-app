@@ -3,7 +3,7 @@ import { HttpError } from '../src/sheets.js';
 import { ingestEmails, morningDigest, pending, telegramUpdate } from '../src/automation.js';
 import { telegram } from '../src/telegram.js';
 import { GMAIL_ACTIONS, runGmail, type GmailAction } from '../src/gmail.js';
-import { rebuildAccount, addMovements, getDashboard, importStatement, listMovements, pairTransfers, saveFixed, updateSettings } from '../src/service.js';
+import { rebuildAccount, setBankBalance, getPeople, setTag, getInsights, addMovements, getDashboard, importStatement, listMovements, pairTransfers, saveFixed, updateSettings } from '../src/service.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -65,6 +65,10 @@ async function route(request: Request): Promise<Response> {
   if (path === '/movements' && method === 'GET') return json(await listMovements(month, url.searchParams.get('account') ?? undefined));
   if (path === '/movements' && method === 'POST') return json(await addMovements(await body()), 201);
   if (path === '/import' && method === 'POST') return json(await importStatement(await body()));
+  if (path === '/insights' && method === 'GET') return json(await getInsights());
+  if (path === '/people' && method === 'GET') return json(await getPeople());
+  if (path === '/tags' && method === 'PUT') return json(await setTag(await body()));
+  if (path === '/balance' && method === 'POST') return json(await setBankBalance(await body()));
   if (path === '/rebuild' && method === 'POST') return json(await rebuildAccount(await body()));
   if (path === '/pair' && method === 'POST') return json(await pairTransfers());
   if (path === '/fixed' && method === 'PUT') return json(await saveFixed(await body()));

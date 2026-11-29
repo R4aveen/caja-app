@@ -70,7 +70,7 @@ function estado_() {
     revisar: read('CAJA_ULTIMO_revisar'),
     cartolas: read('CAJA_ULTIMO_cartolas'),
     // trabajo en curso: qué es y cuántas cartolas lleva
-    job: job ? { kind: job.kind, done: job.next, total: job.total, startedAt: job.startedAt, step: job.step } : null,
+    job: job ? resumenTrabajo_(job) : null,
     triggers: ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); }),
   };
 }
@@ -110,6 +110,7 @@ function call_(path, payload) {
 
 /** Revisa los correos nuevos del banco. Corre sola cada 5 minutos. */
 function revisarCorreos() {
+  vigilarTrabajo_();
   revisar_(null);
 }
 
@@ -200,12 +201,28 @@ function importarCartola_(m, source) {
       added: r.added,
       confirmed: r.confirmed.length,
       paired: r.paired,
-      check: r.check,
+      check: r.check ? { bank: r.check.bank, sheet: r.check.sheet, ok: r.check.ok } : null,
     });
   } catch (e) {
     console.error('No pude importar "' + m.getSubject() + '" del ' + m.getDate() + ': ' + e.message);
     return Object.assign(base, { ok: false, error: e.message });
   }
+}
+
+function resultadoTrabajo_(job, extra) {
+  return Object.assign(
+    {
+      ok: job.okCount === job.next,
+      kind: job.kind,
+      desde: job.desde,
+      rebuild: job.rebuild,
+      total: job.next,
+      squared: job.squared,
+      // solo las que no cuadran o fallaron (cabe en 9 KB)
+      statements: job.problems,
+    },
+    extra,
+  );
 }
 
 /** Cartolas desde una fecha (AAAA/MM/DD), de la más antigua a la más nueva. */
@@ -225,7 +242,9 @@ function importarCartolasAntiguas() {
 
 // ---------- trabajos largos en segundo plano ----------
 
-const JOB_BUDGET_MS = 4.5 * 60 * 1000; // Apps Script corta a los 6 minutos: se deja margen
+const JOB_BUDGET_MS = 3.5 * 60 * 1000; // Apps Script corta a los 6 minutos y una cartola puede tardar ~1 min
+const JOB_STALE_MS = 10 * 60 * 1000; // sin avance en 10 minutos: se da por cortado y se reanuda
+const MAX_PROBLEMS = 15; // las propiedades del script guardan hasta 9 KB: solo se guardan los problemas
 const PAUSE_MS = 1500; // Google Sheets permite 60 lecturas por minuto
 
 function iniciarTrabajo_(job) {
@@ -233,17 +252,37 @@ function iniciarTrabajo_(job) {
   const current = p.getProperty('CAJA_TRABAJO');
   if (current) {
     const j = JSON.parse(current);
-    // un trabajo de hace más de 20 minutos se da por perdido
-    if (Date.now() - j.startedAt < 20 * 60 * 1000) return { started: false, busy: true, job: j };
+    // uno sin avance hace rato se da por perdido
+    if (Date.now() - (j.updatedAt || j.startedAt) < JOB_STALE_MS) return { started: false, busy: true, job: resumenTrabajo_(j) };
   }
-  job.startedAt = Date.now();
+  job.startedAt = job.updatedAt = Date.now();
   job.step = job.kind === 'rehacer' ? 'rebuild' : 'import';
   job.next = 0;
   job.total = null;
-  job.statements = [];
-  p.setProperty('CAJA_TRABAJO', JSON.stringify(job));
+  job.okCount = 0;
+  job.squared = 0;
+  job.problems = [];
+  guardarTrabajo_(job);
   programarTrabajo_();
   return { started: true, job: { kind: job.kind } };
+}
+
+function guardarTrabajo_(job) {
+  job.updatedAt = Date.now();
+  PropertiesService.getScriptProperties().setProperty('CAJA_TRABAJO', JSON.stringify(job));
+}
+
+function resumenTrabajo_(j) {
+  return { kind: j.kind, done: j.next, total: j.total, startedAt: j.startedAt, updatedAt: j.updatedAt, step: j.step };
+}
+
+/** Lo llama la revisión de cada 5 minutos: si un trabajo quedó cortado, lo reanuda. */
+function vigilarTrabajo_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('CAJA_TRABAJO');
+  if (!raw) return;
+  const job = JSON.parse(raw);
+  const scheduled = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'trabajo'; });
+  if (!scheduled && Date.now() - (job.updatedAt || job.startedAt) > 2 * 60 * 1000) programarTrabajo_();
 }
 
 function programarTrabajo_() {
@@ -258,6 +297,13 @@ function trabajo() {
   const raw = p.getProperty('CAJA_TRABAJO');
   if (!raw) return;
   const job = JSON.parse(raw);
+  // trabajos guardados con la versión anterior (que guardaba cada cartola y se llenaba)
+  if (!job.problems) {
+    delete job.statements;
+    job.problems = [];
+    job.okCount = job.next || 0;
+    job.squared = 0;
+  }
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return programarTrabajo_();
   const start = Date.now();
@@ -265,31 +311,26 @@ function trabajo() {
     if (job.step === 'rebuild') {
       job.rebuild = call_('/rebuild', { account: job.account, confirm: true });
       job.step = 'import';
-      p.setProperty('CAJA_TRABAJO', JSON.stringify(job));
+      guardarTrabajo_(job);
     }
     const mensajes = buscarCartolas_(job.desde);
     job.total = mensajes.length;
     while (job.next < mensajes.length && Date.now() - start < JOB_BUDGET_MS) {
       const r = importarCartola_(mensajes[job.next], 'historial');
-      job.statements.push(r);
+      if (r.ok) job.okCount++;
+      if (r.ok && r.check && r.check.ok) job.squared++;
+      if ((!r.ok || (r.check && !r.check.ok)) && job.problems.length < MAX_PROBLEMS) job.problems.push(r);
       job.next++;
-      p.setProperty('CAJA_TRABAJO', JSON.stringify(job));
+      guardarTrabajo_(job);
       Utilities.sleep(PAUSE_MS);
     }
     if (job.next < mensajes.length) return programarTrabajo_();
     const pair = call_('/pair');
-    guardar_('cartolas', {
-      ok: job.statements.every(function (s) { return s.ok; }),
-      kind: job.kind,
-      desde: job.desde,
-      rebuild: job.rebuild,
-      paired: pair.paired,
-      statements: job.statements,
-    });
+    guardar_('cartolas', resultadoTrabajo_(job, { paired: pair.paired }));
     p.deleteProperty('CAJA_TRABAJO');
   } catch (e) {
     // se guarda el error y se suelta el trabajo para que se pueda volver a lanzar
-    guardar_('cartolas', { ok: false, kind: job.kind, error: e.message, statements: job.statements, rebuild: job.rebuild });
+    guardar_('cartolas', resultadoTrabajo_(job, { ok: false, error: e.message }));
     p.deleteProperty('CAJA_TRABAJO');
   } finally {
     lock.releaseLock();

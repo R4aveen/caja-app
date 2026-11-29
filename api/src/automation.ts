@@ -3,7 +3,7 @@
 import { legsOf, parseEmails, planLegs, writesFor, type EmailReport, type Leg } from './ingest.js';
 import { serialToIso } from './format.js';
 import { ACCOUNTS, STALE_DAYS } from './layout.js';
-import { addMovements, appendRows, getDashboard, loadCore, pairTransfers, todayInChile, type Movement } from './service.js';
+import { addMovements, appendRows, applyAdjustments, dashboardData, insightsFrom, getDashboard, loadCore, pairTransfers, todayInChile, type Movement } from './service.js';
 import { batchUpdateValues } from './sheets.js';
 import { clp, notify, telegram } from './telegram.js';
 
@@ -49,6 +49,8 @@ export async function ingestEmails(body: unknown) {
   if (updates.length) await batchUpdateValues(updates);
   if (append.length) await appendRows(append, movements.length ? Math.max(...movements.map((m) => m.row)) : undefined);
   const paired = append.length ? (await pairTransfers()).paired : 0;
+  // un aviso de antes de la fecha en que cuadraste con el banco achica el ajuste
+  if ((append.length || updates.length) && movements.some((m) => m.externalId?.startsWith('ajuste:'))) await applyAdjustments();
 
   const reports: EmailReport[] = items.map(({ email, parsed }, index) => {
     const r: EmailReport = { messageId: email.id, subject: email.subject, result: parsed.kind };
@@ -115,8 +117,7 @@ async function announce(legs: Leg[]) {
 // ---------- resumen diario ----------
 
 export async function morningDigest() {
-  const d = await getDashboard();
-  const { movements } = await loadCore();
+  const { dashboard: d, movements, people } = await dashboardData();
   const s = dayStatus(d, movements);
   const yesterday = new Date(Date.parse(`${s.today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const spentYesterday = movements.filter((m) => m.date === yesterday && isPurchase(m)).reduce((a, m) => a + (m.egreso ?? 0), 0);
@@ -130,9 +131,75 @@ export async function morningDigest() {
   if (soon.length) lines.push(`Gastos fijos que vienen: ${soon.map((f) => `${f.name} ${clp(f.amount)} el ${f.nextDate!.slice(8, 10)}`).join(', ')}.`);
   if (stale.length)
     lines.push(`${stale.length} movimiento${stale.length === 1 ? '' : 's'} sin aparecer en la cartola hace más de ${STALE_DAYS} días. Escribe /pendientes para verlos.`);
+  lines.push(...insightLines(insightsFrom(movements, d.fixed.items, s.today), s.today));
+  // el día de pago: cómo terminó el ciclo anterior
+  if (d.budget.from === s.today) lines.push('', ...cycleSummary(d, movements, people));
   const text = lines.join('\n');
   await notify(text);
   return { sent: true, text, stale: stale.length };
+}
+
+type Insights = ReturnType<typeof insightsFrom>;
+
+/** Lo nuevo que vale la pena contar: alzas de precio, cobros que vienen y cobros dobles. */
+export function insightLines(ins: Insights, today: string) {
+  const yesterday = addDays(today, -1);
+  const lines: string[] = [];
+  for (const sub of ins.subscriptions) {
+    if (sub.lastDate >= yesterday && sub.previous && sub.change > 0)
+      lines.push(`${sub.name} subió de ${clp(sub.previous)} a ${clp(sub.amount)}.`);
+    else if (!sub.inFixed && sub.nextDate >= today && sub.nextDate <= addDays(today, 3))
+      lines.push(`Viene el cobro de ${sub.name} (~${clp(sub.amount)}) el ${sub.nextDate.slice(8, 10)}/${sub.nextDate.slice(5, 7)} y no está en tus gastos fijos.`);
+  }
+  for (const dc of ins.doubleCharges)
+    if (dc.dates.some((x) => x >= yesterday))
+      lines.push(`Ojo: ${dc.dates.length} cobros iguales de ${clp(dc.amount)} en ${dc.description} (${dc.account}). Revisa si es un cobro doble.`);
+  return lines;
+}
+
+type Dash = Awaited<ReturnType<typeof dashboardData>>;
+
+/** Resumen del ciclo que termina ayer: lo manda el día de pago. */
+export function cycleSummary(d: Dash['dashboard'], movements: Movement[], people: Dash['people']) {
+  const prev = d.cycles.filter((c) => c.end && c.end < d.today).at(-1);
+  if (!prev?.end) return [];
+  const inCycle = movements.filter((m) => m.date >= prev.start && m.date <= prev.end!);
+  const eff = (m: Movement) => people.effective.get(m.row) ?? { out: m.egreso ?? 0, in: m.ingreso ?? 0 };
+  const byCat = new Map<string, number>();
+  for (const m of inCycle) if (!m.internal && eff(m).out) byCat.set(m.category, (byCat.get(m.category) ?? 0) + eff(m).out);
+  const top = [...byCat].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const ins = inCycle.reduce((s, m) => s + (m.internal ? 0 : eff(m).in), 0);
+  const outs = inCycle.reduce((s, m) => s + (m.internal ? 0 : eff(m).out), 0);
+  const owed = people.people.filter((p) => p.owed > 0);
+  return [
+    `Cerró el ciclo del ${prev.start.slice(8, 10)}/${prev.start.slice(5, 7)} al ${prev.end.slice(8, 10)}/${prev.end.slice(5, 7)}.`,
+    `Entraron ${clp(ins)} y salieron ${clp(outs)}: ${ins - outs >= 0 ? `ahorraste ${clp(ins - outs)}` : `gastaste ${clp(outs - ins)} más de lo que entró`}.`,
+    top.length ? `Lo que más se fue: ${top.map(([c, v]) => `${c} ${clp(v)}`).join(', ')}.` : '',
+    owed.length ? `Te deben: ${owed.map((p) => `${p.person} ${clp(p.owed)}`).join(', ')}.` : '',
+  ].filter(Boolean);
+}
+
+/** "¿Me lo puedo comprar?": cómo queda el diario si gastas ese monto hoy. */
+export function canAfford(d: Dash['dashboard'], movements: Movement[], amount: number) {
+  const s = dayStatus(d, movements);
+  const days = Math.max(1, d.budget.daysLeft);
+  const available = d.budget.available + s.spent; // lo libre hasta el sueldo, contando lo de hoy
+  const after = available - s.spent - amount;
+  const perDayAfter = Math.max(0, Math.round(after / days));
+  if (after < 0) {
+    const fromCushion = Math.min(-after, d.budget.cushion);
+    return {
+      ok: false,
+      text:
+        fromCushion < -after
+          ? `No te alcanza: te faltarían ${clp(-after - d.budget.cushion)} aunque uses todo el colchón.`
+          : `Solo si sacas ${clp(fromCushion)} del colchón (${clp(d.budget.cushion)}). Te quedarías sin margen hasta el sueldo.`,
+    };
+  }
+  return {
+    ok: true,
+    text: `Sí. Tu diario baja de ${clp(s.allowance)} a ${clp(perDayAfter)} por los ${days} días que quedan hasta el sueldo.`,
+  };
 }
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -156,6 +223,9 @@ const HELP = [
   '/hoy: cuánto llevas y cuánto te queda hoy',
   '/gasto 4500 almuerzo: anota un gasto (agrega "bancoestado" o "tenpo" al final si no fue con el Chile)',
   '/pendientes: movimientos que aún no aparecen en la cartola',
+  '/puedo 45000: si te alcanza para algo y cómo queda tu diario',
+  '/deben: quién te debe plata',
+  '/suscripciones: lo que se cobra todos los meses',
 ].join('\n');
 
 export async function telegramUpdate(update: TelegramUpdate) {
@@ -188,6 +258,31 @@ export async function telegramUpdate(update: TelegramUpdate) {
       await addMovements({ items: [{ date: todayInChile(), kind: 'pago', name: parsed.name, amount: parsed.amount, account: parsed.account }] });
       await reply(`Anotado: ${clp(parsed.amount)} en ${parsed.name} (${parsed.account}). Queda provisorio hasta que llegue el correo o la cartola.`);
     }
+  } else if (command === '/puedo') {
+    const amount = Number((rest[0] ?? '').replace(/[$.]/g, '').replace(/k$/i, '000'));
+    if (!Number.isFinite(amount) || amount <= 0) await reply('Escríbelo así: /puedo 45000');
+    else {
+      const { dashboard, movements } = await dashboardData();
+      await reply(canAfford(dashboard, movements, Math.round(amount)).text);
+    }
+  } else if (command === '/deben') {
+    const { people } = await dashboardData();
+    const owed = people.people.filter((p) => p.owed > 0);
+    await reply(
+      owed.length
+        ? `Te deben:\n${owed.map((p) => `${p.person}: ${clp(p.owed)}`).join('\n')}`
+        : 'Nadie te debe. Marca un traspaso como préstamo o compartido en la app para llevar la cuenta.',
+    );
+  } else if (command === '/suscripciones') {
+    const { dashboard, movements } = await dashboardData();
+    const ins = insightsFrom(movements, dashboard.fixed.items, dashboard.today);
+    await reply(
+      ins.subscriptions.length
+        ? `Lo que se cobra cada mes (${clp(ins.monthlySubscriptions)} en total):\n${ins.subscriptions
+            .map((x) => `${x.name}: ${clp(x.amount)}, próximo ~${x.nextDate.slice(8, 10)}/${x.nextDate.slice(5, 7)}${x.inFixed ? '' : ' (no está en gastos fijos)'}`)
+            .join('\n')}`
+        : 'No encontré cobros mensuales repetidos en los últimos 6 meses.',
+    );
   } else if (command === '/pendientes') {
     const p = await pending();
     await reply(

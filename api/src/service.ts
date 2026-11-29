@@ -8,10 +8,13 @@ import {
   type Kind,
   type Rule,
 } from './format.js';
-import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATS, STATUS } from './layout.js';
+import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATS, STATUS, TAGS } from './layout.js';
+import { TAG_KINDS, analyzePeople, effectiveOf, tagsFrom, type PeopleAnalysis, type Tag, type TagKind } from './people.js';
 import { OWN_UNTRACKED, findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
 import { reconcile } from './reconcile.js';
+import { commissions, findDoubleCharges, findSubscriptions, merchantKey } from './insights.js';
+import { ADJUST_PREFIX, parseAdjustment, planAdjustment, refreshAdjustments } from './adjust.js';
 import { parseStatement, type ParsedStatement } from './statement.js';
 import { clp, notify } from './telegram.js';
 
@@ -29,6 +32,8 @@ export interface Movement {
   status: 'provisional' | 'confirmed';
   /** Número de operación del banco o id del correo; evita anotar dos veces lo mismo. */
   externalId: string | null;
+  /** Préstamo, compartido o devolución, si lo marcaste */
+  tag?: { kind: TagKind; person: string; mine: number | null } | null;
 }
 
 export interface Settings {
@@ -76,10 +81,19 @@ const settingsFrom = (v: Cell[][]): Settings => ({
   postPaydayDays: num(v[3]?.[0] ?? null) ?? 3,
 });
 
+function withTags(movements: Movement[], tags: Map<string, Tag>) {
+  for (const m of movements) {
+    const t = m.externalId ? tags.get(m.externalId) : undefined;
+    m.tag = t ? { kind: t.kind, person: t.person, mine: t.mine } : null;
+  }
+  return movements;
+}
+
 export async function loadCore() {
-  const [rows, names, patterns, settings] = await batchGet([CAJA.rows, STATS.categoryNames, STATS.categoryRules, SETTINGS.range]);
+  const [rows, names, patterns, settings, tagRows] = await batchGet([CAJA.rows, STATS.categoryNames, STATS.categoryRules, SETTINGS.range, TAGS.range]);
   const rules = rulesFrom(names, patterns);
-  return { movements: toMovements(rows, rules), rules, settings: settingsFrom(settings) };
+  const tags = tagsFrom(tagRows);
+  return { movements: withTags(toMovements(rows, rules), tags), rules, settings: settingsFrom(settings), tags };
 }
 
 const accountsOf = (movements: Movement[]) => [...new Set([...ACCOUNTS, ...movements.map((m) => m.account)])];
@@ -94,15 +108,20 @@ export async function listMovements(month?: string, account?: string) {
   };
 }
 
-function monthStats(movements: Movement[], month: string, settings: Settings, categoryOrder: string[]) {
+function monthStats(movements: Movement[], month: string, settings: Settings, categoryOrder: string[], people: PeopleAnalysis | null = null) {
   const inMonth = movements.filter((m) => m.date.startsWith(month));
-  const egresos = inMonth.filter((m) => m.egreso);
-  const totalOut = egresos.reduce((s, m) => s + (m.egreso ?? 0), 0);
-  const totalIn = inMonth.reduce((s, m) => s + (m.ingreso ?? 0), 0);
+  // préstamos y la parte ajena de lo compartido no son gasto; las devoluciones no son ingreso
+  const out = (m: Movement) => effectiveOf(m, people).out;
+  const inn = (m: Movement) => effectiveOf(m, people).in;
+  const egresos = inMonth.filter((m) => out(m) > 0);
+  const totalOut = egresos.reduce((s, m) => s + out(m), 0);
+  const totalIn = inMonth.reduce((s, m) => s + inn(m), 0);
+  const lent = inMonth.reduce((s, m) => s + (m.egreso ?? 0) - out(m), 0);
+  const repaid = inMonth.reduce((s, m) => s + (m.ingreso ?? 0) - inn(m), 0);
   const byCat = new Map<string, { total: number; count: number }>();
   for (const m of egresos) {
     const c = byCat.get(m.category) ?? { total: 0, count: 0 };
-    c.total += m.egreso ?? 0;
+    c.total += out(m);
     c.count += 1;
     byCat.set(m.category, c);
   }
@@ -111,11 +130,13 @@ function monthStats(movements: Movement[], month: string, settings: Settings, ca
   const daily = Array.from({ length: days }, (_, i) => {
     const d = `${month}-${String(i + 1).padStart(2, '0')}`;
     // solo compras: los traspasos son montos grandes y puntuales que tapan el gasto del día a día
-    return egresos.filter((m) => m.date === d && !m.description.startsWith('Traspaso')).reduce((s, m) => s + (m.egreso ?? 0), 0);
+    return egresos.filter((m) => m.date === d && !m.description.startsWith('Traspaso')).reduce((s, m) => s + out(m), 0);
   });
-  const ants = egresos.filter((m) => (m.egreso ?? 0) < settings.antThreshold);
-  const largest = egresos.reduce<Movement | null>((a, m) => (!a || (m.egreso ?? 0) > (a.egreso ?? 0) ? m : a), null);
-  const moved = inMonth.filter((m) => (m.internal ?? 0) > 0).reduce((s, m) => s + (m.internal ?? 0), 0);
+  const ants = egresos.filter((m) => out(m) < settings.antThreshold);
+  const largest = egresos.reduce<Movement | null>((a, m) => (!a || out(m) > out(a) ? m : a), null);
+  const moved = inMonth
+    .filter((m) => (m.internal ?? 0) > 0 && !m.externalId?.startsWith(ADJUST_PREFIX))
+    .reduce((s, m) => s + (m.internal ?? 0), 0);
   return {
     month,
     ingresos: totalIn,
@@ -123,7 +144,10 @@ function monthStats(movements: Movement[], month: string, settings: Settings, ca
     saldo: totalIn - totalOut,
     count: inMonth.length,
     betweenAccounts: moved,
-    ants: { count: ants.length, total: ants.reduce((s, m) => s + (m.egreso ?? 0), 0) },
+    /** préstamos y partes ajenas de lo compartido de este mes, y lo que te devolvieron */
+    lent,
+    repaid,
+    ants: { count: ants.length, total: ants.reduce((s, m) => s + out(m), 0) },
     largest,
     daily,
     categories: categoryOrder
@@ -169,7 +193,12 @@ function fixedFrom(rows: Cell[][]) {
 }
 
 export async function getDashboard(month?: string) {
-  const [rows, names, patterns, settingsRaw, budget, cycles, projInputs, projection, fixedTotals, fixedRows] = await batchGet([
+  return (await dashboardData(month)).dashboard;
+}
+
+/** El dashboard y los movimientos con los que se calculó (una sola lectura de la planilla). */
+export async function dashboardData(month?: string) {
+  const [rows, names, patterns, settingsRaw, budget, cycles, projInputs, projection, fixedTotals, fixedRows, tagRows] = await batchGet([
     CAJA.rows,
     STATS.categoryNames,
     STATS.categoryRules,
@@ -180,10 +209,13 @@ export async function getDashboard(month?: string) {
     STATS.projection,
     FIXED.totals,
     FIXED.rows,
+    TAGS.range,
   ]);
   const rules = rulesFrom(names, patterns);
   const settings = settingsFrom(settingsRaw);
-  const movements = toMovements(rows, rules);
+  const tags = tagsFrom(tagRows);
+  const movements = withTags(toMovements(rows, rules), tags);
+  const people = analyzePeople(movements, tags);
   const b = budget.map((r) => r[0] ?? null);
   const months = [...new Set(movements.map((m) => m.date.slice(0, 7)))].sort();
   const selected = month && months.includes(month) ? month : months[months.length - 1];
@@ -192,13 +224,20 @@ export async function getDashboard(month?: string) {
   const saldo = balance(movements);
   const today = todayInChile();
 
-  return {
+  const dashboard = {
     updatedAt: new Date().toISOString(),
     lastMovement: movements.at(-1)?.date ?? null,
     saldo,
     accounts: accountsOf(movements).map((name) => {
       const list = movements.filter((m) => m.account === name);
-      return { name, saldo: balance(list), count: list.length };
+      const adj = list.map(parseAdjustment).find(Boolean) ?? null;
+      return {
+        name,
+        saldo: balance(list),
+        count: list.length,
+        // si cuadraste con el banco: cuánto falta por movimientos que todavía no llegan
+        adjustment: adj ? { amount: adj.amount, date: adj.date, bank: adj.bank } : null,
+      };
     }),
     settings,
     budget: {
@@ -248,17 +287,20 @@ export async function getDashboard(month?: string) {
       const inM = movements.filter((x) => x.date.startsWith(m));
       return {
         month: m,
-        ingresos: inM.reduce((s, x) => s + (x.ingreso ?? 0), 0),
-        egresos: inM.reduce((s, x) => s + (x.egreso ?? 0), 0),
+        ingresos: inM.reduce((s, x) => s + effectiveOf(x, people).in, 0),
+        egresos: inM.reduce((s, x) => s + effectiveOf(x, people).out, 0),
       };
     }),
-    month: selected ? monthStats(movements, selected, settings, categoryOrder) : null,
+    month: selected ? monthStats(movements, selected, settings, categoryOrder, people) : null,
+    /** quién te debe plata */
+    people: people.people.filter((p) => p.owed > 0).map(({ person, owed }) => ({ person, owed })),
     recent: movements.slice(-8).reverse(),
     today,
     week: lastDays(movements, today, 7),
     rules,
     categories: categoryOrder,
   };
+  return { dashboard, movements, people, rules };
 }
 
 // ---------- escribir ----------
@@ -417,7 +459,130 @@ export async function rebuildAccount(body: unknown) {
   return { account, removed, reverted };
 }
 
+/** Suscripciones, cobros dobles y comisiones que se ven en tus movimientos. */
+export async function getInsights() {
+  const { dashboard, movements } = await dashboardData();
+  return insightsFrom(movements, dashboard.fixed.items, dashboard.today);
+}
+
+export function insightsFrom(movements: Movement[], fixed: { name: string; match: string; active: boolean }[], today: string) {
+  const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const subscriptions = findSubscriptions(movements, today).map((sub) => {
+    // ¿ya está en gastos fijos? se compara el texto que busca el gasto fijo, o su nombre, con el comercio
+    const inFixed = fixed.some((f) => {
+      if (!f.active) return false;
+      const t = fold(f.match || f.name).trim();
+      return !!t && (fold(sub.name).includes(t) || sub.key.includes(merchantKey(t)) || t.includes(sub.key));
+    });
+    return { ...sub, inFixed };
+  });
+  return {
+    today,
+    subscriptions,
+    monthlySubscriptions: subscriptions.reduce((s, x) => s + x.amount, 0),
+    doubleCharges: findDoubleCharges(movements, today),
+    commissions: commissions(movements, today),
+  };
+}
+
+/** Quién te debe y el detalle de cada préstamo, compartido y devolución. */
+export async function getPeople() {
+  const { movements, tags } = await loadCore();
+  return { people: analyzePeople(movements, tags).people };
+}
+
+/**
+ * Marca un movimiento como préstamo, compartido o devolución (o lo desmarca con kind null).
+ * Se identifica por fila, y se comprueba con fecha y monto por si la planilla se reordenó.
+ */
+export async function setTag(body: unknown) {
+  const { row, date, amount, kind, person, mine, note } = (body ?? {}) as {
+    row?: number;
+    date?: string;
+    amount?: number;
+    kind?: TagKind | null;
+    person?: string;
+    mine?: number;
+    note?: string;
+  };
+  if (kind !== null && kind !== undefined && !TAG_KINDS.includes(kind)) throw new HttpError(400, `El tipo debe ser ${TAG_KINDS.join(', ')}.`);
+  const { movements, tags } = await loadCore();
+  const m = movements.find((x) => x.row === row);
+  const amountOf = (x: Movement) => Math.abs((x.ingreso ?? 0) - (x.egreso ?? 0));
+  if (!m || m.date !== date || amountOf(m) !== Math.round(Number(amount)))
+    throw new HttpError(409, 'Ese movimiento cambió de lugar en la planilla. Actualiza e intenta de nuevo.');
+  if (m.internal) throw new HttpError(400, 'Los traspasos entre tus cuentas no se pueden marcar.');
+  if (kind === 'Préstamo' && !m.egreso) throw new HttpError(400, 'Un préstamo tiene que ser una salida de plata.');
+  if (kind === 'Compartido' && !m.egreso) throw new HttpError(400, 'Un gasto compartido tiene que ser una salida de plata.');
+  if (kind === 'Devolución' && !m.ingreso) throw new HttpError(400, 'Una devolución tiene que ser plata que entra.');
+
+  let id = m.externalId;
+  const data: { range: string; values: Cell[][] }[] = [];
+  if (!id && kind) {
+    // el movimiento no tenía id: se le da uno para poder recordarlo aunque cambie de fila
+    id = `tag:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    data.push({ range: `'Caja'!H${m.row}`, values: [[id]] });
+  }
+  const existing = id ? tags.get(id) : undefined;
+  const cleanPerson = String(person ?? '').trim().slice(0, 60);
+  const values: Cell[] = kind
+    ? [id!, kind, cleanPerson, kind === 'Compartido' && Number.isFinite(Number(mine)) ? Math.round(Number(mine)) : '', String(note ?? '').slice(0, 200)]
+    : ['', '', '', '', ''];
+  if (existing) data.push({ range: `'Etiquetas'!A${existing.row}:E${existing.row}`, values: [values] });
+  else if (kind) {
+    const lastRow = Math.max(TAGS.firstRow - 1, ...[...tags.values()].map((t) => t.row));
+    data.push({ range: `'Etiquetas'!A${lastRow + 1}:E${lastRow + 1}`, values: [values] });
+  }
+  if (data.length) await batchUpdateValues(data);
+  return { row: m.row, id, kind: kind ?? null };
+}
+
+/** Recalcula los ajustes de "cuadrar con el banco" después de un cambio. */
+export async function applyAdjustments(covered: Record<string, string> = {}) {
+  const { movements } = await loadCore();
+  const changes = refreshAdjustments(movements, covered);
+  if (!changes.length) return { changed: 0 };
+  await batchUpdateValues(
+    changes.map((c) =>
+      c.kind === 'update'
+        ? { range: `'Caja'!F${c.row}`, values: [[c.amount]] as Cell[][] }
+        : { range: `'Caja'!A${c.row}:H${c.row}`, values: [['', '', '', '', '', '', '', '']] as Cell[][] },
+    ),
+  );
+  if (changes.some((c) => c.kind === 'remove')) await sortCaja();
+  return { changed: changes.length };
+}
+
+/** Anotas el saldo que ves en el banco y la planilla agrega (o reemplaza) el ajuste por lo que falta. */
+export async function setBankBalance(body: unknown) {
+  const { account: raw, balance, date: rawDate } = (body ?? {}) as { account?: string; balance?: number; date?: string };
+  const account = validAccount(raw, 'Saldo del banco');
+  const bank = Math.round(Number(balance));
+  if (!Number.isFinite(bank)) throw new HttpError(400, 'El saldo debe ser un número.');
+  const date = rawDate ?? todayInChile();
+  if (!isIsoDate(date)) throw new HttpError(400, 'La fecha debe venir como AAAA-MM-DD.');
+  const { movements } = await loadCore();
+  const plan = planAdjustment(movements, account, bank, date);
+  const sheet = bank - plan.amount;
+  if (plan.remove.length)
+    await batchUpdateValues(plan.remove.map((row) => ({ range: `'Caja'!A${row}:H${row}`, values: [['', '', '', '', '', '', '', '']] as Cell[][] })));
+  if (plan.add) {
+    const last = movements.length ? Math.max(...movements.map((m) => m.row)) : CAJA.firstRow - 1;
+    await appendRows(
+      [[plan.add.serial, 'Ajuste: movimientos que faltan', '', '', account, plan.add.amount, STATUS.confirmed, plan.add.id]],
+      last,
+    );
+  } else if (plan.remove.length) await sortCaja();
+  return { account, date, bank, sheet, adjustment: plan.amount };
+}
+
 export async function addMovements(body: unknown) {
+  const result = await addMovementsRaw(body);
+  await applyAdjustments().catch((e) => console.error('ajustes', e));
+  return result;
+}
+
+async function addMovementsRaw(body: unknown) {
   const items = validate((body as { items?: unknown })?.items);
   const rows: RowValues[] = items.flatMap((m): RowValues[] => {
     const serial = isoToSerial(m.date);
@@ -520,8 +685,9 @@ export async function importStatement(body: unknown) {
       const serial = confirmedSerial.get(m.row) ?? isoToSerial(m.date);
       // el último día lo comparte con la cartola siguiente: sus líneas no cuentan para esta
       const nextStatement = serial === toSerial && m.externalId?.startsWith('be:') && !refs.has(m.externalId);
-      if (serial <= toSerial && !nextStatement) sheet += signed(m);
-      if (m.status === 'provisional' && !confirmedSerial.has(m.row) && serial >= fromSerial && serial <= toSerial) notInStatement.push(m);
+      const adjustment = m.externalId?.startsWith(ADJUST_PREFIX);
+      if (serial <= toSerial && !nextStatement && !adjustment) sheet += signed(m);
+      if (m.status === 'provisional' && !adjustment && !confirmedSerial.has(m.row) && serial >= fromSerial && serial <= toSerial) notInStatement.push(m);
     }
     for (const r of fresh) if (r.serial <= toSerial) sheet += (r.ingreso ?? 0) - (r.egreso ?? 0);
     if (opening) sheet += opening.amount;
@@ -562,6 +728,8 @@ export async function importStatement(body: unknown) {
     if (rows.length) added = (await appendRows(rows, lastRow)).added - (opening?.action === 'add' ? 1 : 0);
     else if (confirmed.some((c) => c.daysOff > 0) || opening?.action === 'update') await sortCaja();
     if (fresh.length || confirmed.length) paired = (await pairTransfers()).paired;
+    // la cartola trae lo que faltaba: el ajuste de esa cuenta se borra o se achica
+    if (parsed.to && movements.some((m) => m.externalId?.startsWith(ADJUST_PREFIX))) await applyAdjustments({ [account]: parsed.to });
   }
 
   const result = {
