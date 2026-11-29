@@ -121,7 +121,7 @@ export default function ImportScreen() {
                 {fresh.length} nuevos, efecto en tus gastos e ingresos {money(net, { sign: true })}
               </T>
               {pairs > 0 && (
-                <View style={{ backgroundColor: color.violetSoft, borderRadius: 6, borderWidth: 2, borderColor: color.edge, padding: space.md }}>
+                <View style={{ backgroundColor: color.violetSoft, borderRadius: 6, borderWidth: 1, borderColor: color.edge, padding: space.md }}>
                   <T v="label" style={{ color: color.ink }}>
                     {pairs} {pairs === 1 ? 'calza' : 'calzan'} con traspasos desde tus otras cuentas y {pairs === 1 ? 'quedará' : 'quedarán'} como &quot;entre mis cuentas&quot;.
                   </T>

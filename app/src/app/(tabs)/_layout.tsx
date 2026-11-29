@@ -6,7 +6,7 @@ export default function TabsLayout() {
     <NativeTabs tintColor={color.line} labelStyle={{ color: color.inkSoft, fontFamily: font.bodyMedium }}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Hoy</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'tram', selected: 'tram.fill' }} md="train" />
+        <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} md="home" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="movimientos">
         <NativeTabs.Trigger.Label>Movimientos</NativeTabs.Trigger.Label>

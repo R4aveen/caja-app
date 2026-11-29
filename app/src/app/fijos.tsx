@@ -68,7 +68,7 @@ function Editor({ initial, monthly, pending }: { initial: FixedExpense[]; monthl
             <View key={f.name + i}>
               {i > 0 && <Rule />}
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, opacity: f.active ? 1 : 0.5 }}>
-                <View style={{ width: 40, height: 40, borderRadius: 6, borderWidth: 1.5, borderColor: color.edge, backgroundColor: f.paid ? color.enoughSoft : color.violetSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ width: 40, height: 40, borderRadius: 6, borderWidth: 1, borderColor: color.edge, backgroundColor: f.paid ? color.enoughSoft : color.violetSoft, alignItems: 'center', justifyContent: 'center' }}>
                   <T style={{ fontFamily: font.display, fontSize: 18, color: f.paid ? color.enough : color.ink }}>{f.paid ? '✓' : f.day}</T>
                 </View>
                 <Pressable style={{ flex: 1, gap: 2 }} onPress={() => edit(i)} accessibilityRole="button" accessibilityLabel={`Editar ${f.name}`}>

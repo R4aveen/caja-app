@@ -43,7 +43,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      <ReducedMotionConfig mode={prefs.motion ? ReduceMotion.System : ReduceMotion.Always} />
+      {prefs.motion ? null : <ReducedMotionConfig mode={ReduceMotion.Always} />}
       {/* La key vuelve a montar todo al cambiar la apariencia, para que cada pantalla la tome. */}
       <View key={`${scheme}-${prefs.accent}-${prefs.hideAmounts}`} style={{ flex: 1, backgroundColor: color.concrete }}>
       <Stack screenOptions={{ contentStyle: { backgroundColor: color.concrete } }}>

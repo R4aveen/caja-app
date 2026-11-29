@@ -126,7 +126,7 @@ function Form({ initial }: { initial: Prefill }) {
         ]}
         value={direction}
         onChange={changeDirection}
-        tint={direction === 'egreso' ? color.short : direction === 'ingreso' ? color.enough : color.between}
+        tint={direction === 'egreso' ? color.line : direction === 'ingreso' ? color.enough : color.between}
       />
 
       <View style={{ gap: space.xs }}>
@@ -152,7 +152,7 @@ function Form({ initial }: { initial: Prefill }) {
               onPress={() => setAmountText(String(amount + v))}
               accessibilityRole="button"
               accessibilityLabel={`Sumar ${digits(v)} pesos`}
-              style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: color.edge, backgroundColor: pressed ? color.track : color.surface, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
+              style={({ pressed }) => ({ paddingVertical: 8, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, borderColor: color.edge, backgroundColor: pressed ? color.track : color.surface, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
               <T v="label" style={{ color: color.line, fontFamily: font.bodyBold }}>+{digits(v)}</T>
             </Pressable>
           ))}
@@ -195,7 +195,7 @@ function Form({ initial }: { initial: Prefill }) {
             {suggestions.length > 0 && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
                 {suggestions.map((s) => (
-                  <Pressable key={s} onPress={() => setName(s)} style={({ pressed }) => ({ paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: color.edge, backgroundColor: pressed ? color.violetSoft : color.surface })} accessibilityRole="button" accessibilityLabel={`Usar ${s}`}>
+                  <Pressable key={s} onPress={() => setName(s)} style={({ pressed }) => ({ paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, borderColor: color.edge, backgroundColor: pressed ? color.violetSoft : color.surface })} accessibilityRole="button" accessibilityLabel={`Usar ${s}`}>
                     <T v="small" style={{ color: color.ink, fontSize: size.sm }}>{s}</T>
                   </Pressable>
                 ))}
@@ -231,7 +231,7 @@ function Form({ initial }: { initial: Prefill }) {
         <T v="small">{internal ? 'Se guarda como un traspaso entre tus cuentas' : `Se guarda en ${account} como`}</T>
         <T v="strong">{name || !nameRequired ? description : '—'}</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-          <Bullet category={category} order={order} s={22} />
+          <Bullet category={category} order={order} s={28} />
           <T v="label">{category}</T>
         </View>
       </Group>

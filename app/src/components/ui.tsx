@@ -19,7 +19,8 @@ import {
 import { Children, useState } from 'react';
 import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { border, color, font, radius, readableOn, size, space, stamp } from '@/lib/theme';
+import { Icon } from './icons';
+import { border, color, font, radius, readableOn, size, space } from '@/lib/theme';
 
 type Variant = 'body' | 'label' | 'small' | 'strong' | 'title' | 'section' | 'figure' | 'hero';
 
@@ -30,9 +31,9 @@ const variants = (): Record<Variant, TextStyle> => ({
   label: { fontFamily: font.bodyMedium, fontSize: size.sm, lineHeight: 18, color: color.inkSoft },
   small: { fontFamily: font.body, fontSize: size.xs, lineHeight: 16, color: color.inkFaint },
   section: { fontFamily: font.displaySemi, fontSize: size.lg, lineHeight: 24, color: color.ink, letterSpacing: 0.2 },
-  title: { fontFamily: font.display, fontSize: 40, lineHeight: 42, color: color.ink },
+  title: { fontFamily: font.displaySemi, fontSize: size.xxl, lineHeight: 36, color: color.ink },
   figure: { fontFamily: font.displaySemi, fontSize: size.xl, lineHeight: 28, color: color.ink, fontVariant: ['tabular-nums'] },
-  hero: { fontFamily: font.display, fontSize: size.hero, lineHeight: 78, color: color.ink, fontVariant: ['tabular-nums'], letterSpacing: -1 },
+  hero: { fontFamily: font.displaySemi, fontSize: size.hero, lineHeight: 78, color: color.ink, fontVariant: ['tabular-nums'], letterSpacing: -1 },
 });
 
 export function T({ v = 'body', style, ...rest }: TextProps & { v?: Variant }) {
@@ -70,10 +71,7 @@ export function Section({ title, action, children }: { title: string; action?: R
   return (
     <View style={{ gap: space.md }}>
       <View style={st().sectionHead}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-          <View style={{ width: 10, height: 10, backgroundColor: color.violet, borderColor: color.edge, borderWidth: 1.5 }} />
-          <T v="section">{title}</T>
-        </View>
+        <T v="section">{title}</T>
         {action}
       </View>
       {children}
@@ -81,14 +79,9 @@ export function Section({ title, action, children }: { title: string; action?: R
   );
 }
 
-/** Pieza de papel con borde de tinta y sombra dura, como un sello. */
-export function Card({ children, style, bg, flat }: { children: ReactNode; style?: StyleProp<ViewStyle>; bg?: string; flat?: boolean }) {
-  return (
-    <View style={flat ? undefined : { paddingRight: stamp, paddingBottom: stamp }}>
-      {flat ? null : <View style={{ position: 'absolute', top: stamp, left: stamp, right: 0, bottom: 0, backgroundColor: color.shadow, borderRadius: radius.sheet }} />}
-      <View style={[{ backgroundColor: bg ?? color.surface, borderRadius: radius.sheet, borderWidth: border, borderColor: color.edge }, style]}>{children}</View>
-    </View>
-  );
+/** Superficie con borde fino. */
+export function Card({ children, style, bg }: { children: ReactNode; style?: StyleProp<ViewStyle>; bg?: string }) {
+  return <View style={[{ backgroundColor: bg ?? color.surface, borderRadius: radius.sheet, borderWidth: border, borderColor: color.edge }, style]}>{children}</View>;
 }
 
 export function Group({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -102,19 +95,11 @@ export function Reveal({ children, i = 0, gap = space.xl }: { children: ReactNod
   );
 }
 
-/** Título de pantalla con su marca de color debajo. */
 export function PageTitle({ children }: { children: ReactNode }) {
   return (
-    <View style={{ gap: space.sm }}>
-      <T v="title" accessibilityRole="header">
-        {children}
-      </T>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <View style={{ width: 44, height: 8, backgroundColor: color.line, borderColor: color.edge, borderWidth: 1.5 }} />
-        <View style={{ width: 8, height: 8, backgroundColor: color.violet, borderColor: color.edge, borderWidth: 1.5 }} />
-        <View style={{ width: 8, height: 8, backgroundColor: color.panelFrom, borderColor: color.edge, borderWidth: 1.5 }} />
-      </View>
-    </View>
+    <T v="title" accessibilityRole="header">
+      {children}
+    </T>
   );
 }
 
@@ -144,20 +129,13 @@ export function Button({
       accessibilityState={{ disabled: !!disabled, busy: !!loading }}
       disabled={off}
       onPress={onPress}
-      style={{ opacity: disabled ? 0.5 : 1 }}>
-      {({ pressed }) => (
-        <View style={{ paddingRight: stamp, paddingBottom: stamp }}>
-          <View style={{ position: 'absolute', top: stamp, left: stamp, right: 0, bottom: 0, backgroundColor: color.shadow, borderRadius: radius.field }} />
-          <View
-            style={[
-              st().button,
-              { backgroundColor: primary ? color.line : color.surface },
-              pressed && { transform: [{ translateX: stamp - 1 }, { translateY: stamp - 1 }] },
-            ]}>
-            {loading ? <ActivityIndicator color={fg} /> : <T v="strong" style={{ color: fg }}>{label}</T>}
-          </View>
-        </View>
-      )}
+      style={({ pressed }) => [
+        st().button,
+        { backgroundColor: primary ? color.line : color.surface, borderColor: primary ? color.line : color.edge },
+        disabled && { opacity: 0.45 },
+        pressed && { opacity: 0.8, transform: [{ scale: 0.985 }] },
+      ]}>
+      {loading ? <ActivityIndicator color={fg} /> : <T v="strong" style={{ color: fg }}>{label}</T>}
     </Pressable>
   );
 }
@@ -165,7 +143,7 @@ export function Button({
 export function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} hitSlop={10} accessibilityRole="link">
-      <T v="label" style={{ color: color.line, fontFamily: font.bodyBold, textDecorationLine: 'underline' }}>
+      <T v="label" style={{ color: color.line, fontFamily: font.bodyBold }}>
         {label}
       </T>
     </Pressable>
@@ -224,7 +202,7 @@ export function Choice<T extends string>({
             onPress={() => onChange(o.value)}
             accessibilityRole="radio"
             accessibilityState={{ selected: on }}
-            style={({ pressed }) => [st().chip, on ? { backgroundColor: tint, borderColor: color.edge } : null, pressed && { transform: [{ scale: 0.95 }] }]}>
+            style={({ pressed }) => [st().chip, on ? { backgroundColor: tint, borderColor: tint } : null, pressed && { opacity: 0.7 }]}>
             <T v="label" style={{ color: on ? readableOn(tint) : color.ink, fontFamily: on ? font.bodyBold : font.bodyMedium }}>
               {o.label}
             </T>
@@ -252,18 +230,16 @@ export function Toggle({ label, hint, value, onChange }: { label: string; hint?:
 }
 
 export function LineDot({ c, s = 12 }: { c: string; s?: number }) {
-  return <View style={{ width: s, height: s, borderRadius: 2, backgroundColor: c, borderColor: color.edge, borderWidth: 1 }} />;
+  return <View style={{ width: s, height: s, borderRadius: 3, backgroundColor: c }} />;
 }
 
 export function Notice({ tone, title, body }: { tone: 'short' | 'enough' | 'info'; title: string; body?: string }) {
   const c = tone === 'short' ? color.short : tone === 'enough' ? color.enough : color.line;
   const bg = tone === 'short' ? color.shortSoft : tone === 'enough' ? color.enoughSoft : color.lineSoft;
-  const mark = tone === 'short' ? '!' : tone === 'enough' ? '✓' : 'i';
+  const icon = tone === 'short' ? 'warning' : tone === 'enough' ? 'check' : 'info';
   return (
     <View style={[st().notice, { backgroundColor: bg }]} accessibilityRole="summary">
-      <View style={{ width: 24, height: 24, borderRadius: 4, backgroundColor: c, alignItems: 'center', justifyContent: 'center' }}>
-        <T style={{ fontFamily: font.display, fontSize: 16, lineHeight: 18, color: readableOn(c) }}>{mark}</T>
-      </View>
+      <Icon name={icon} tint={c} />
       <View style={{ flex: 1, gap: 2 }}>
         <T v="strong">{title}</T>
         {body ? <T v="label">{body}</T> : null}
@@ -310,7 +286,7 @@ const st = () => ({
   },
   chip: {
     borderRadius: radius.pill,
-    borderWidth: 1.5,
+    borderWidth: border,
     borderColor: color.edge,
     backgroundColor: color.surface,
     paddingHorizontal: space.lg,
@@ -318,5 +294,5 @@ const st = () => ({
     minHeight: 40,
     justifyContent: 'center',
   },
-  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, borderWidth: border, borderColor: color.edge, borderRadius: radius.sheet, padding: space.md },
+  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, borderRadius: radius.sheet, padding: space.lg },
 }) as const;

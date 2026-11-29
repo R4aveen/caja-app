@@ -1,7 +1,6 @@
-// Sistema visual "Papel y sello".
-// Hojas de papel crema (claro) o zinc (oscuro), esquinas cuadradas, bordes de tinta y sombras duras como sellos.
-// Acento aqua apagado, violeta apagado para lo que va "entre cuentas". El rojo y el verde quedan reservados
-// para "te falta" y "te sobra". El modo y el acento se eligen en Ajustes (por defecto, el modo del teléfono).
+// Sistema visual "Libro de caja": papel crema (claro) o zinc (oscuro), líneas finas, sin sombras duras.
+// Acento aqua apagado (o violeta); el rojo y el verde quedan reservados para "te falta" y "te sobra".
+// El modo y el acento se eligen en Ajustes (por defecto, el modo del teléfono).
 
 export type Scheme = 'light' | 'dark';
 
@@ -13,9 +12,8 @@ const light = {
   ink: '#2A2622',
   inkSoft: '#6A6253',
   inkFaint: '#8E8573',
-  rule: '#DDD3BB',
-  edge: '#2A2622', // borde de tinta de cada pieza
-  shadow: '#2A2622', // sombra dura (sello)
+  rule: '#E6DDC8',
+  edge: '#E0D6BE',
   track: '#CFE5DF',
   line: '#2A8178', // aqua apagado: acción principal y recorrido
   lineSoft: '#DCEDE8',
@@ -25,12 +23,12 @@ const light = {
   enoughSoft: '#E4EBD2',
   violet: '#7E6DB3', // violeta apagado: traspasos y detalles
   violetSoft: '#E6E1F2',
-  panelFrom: '#9ED5CA',
-  panelTo: '#9ED5CA',
-  panelAlert: '#EBB9AC',
-  panelInk: '#1E2B28',
-  panelSoft: '#35544F',
-  panelTrack: 'rgba(30,43,40,0.16)',
+  panelFrom: '#E3EEE7',
+  panelTo: '#E3EEE7',
+  panelAlert: '#F3E0D8',
+  panelInk: '#2A2622',
+  panelSoft: '#6A6253',
+  panelTrack: 'rgba(42,38,34,0.14)',
   panelShort: '#8E2F24',
   between: '#7E6DB3', // traspasos entre mis cuentas
 };
@@ -43,9 +41,8 @@ const dark: typeof light = {
   ink: '#F4F1E8',
   inkSoft: '#B4B0A4',
   inkFaint: '#85827A',
-  rule: '#3F3F46',
-  edge: '#6E6E78',
-  shadow: '#0B0B0D',
+  rule: '#36363C',
+  edge: '#3F3F46',
   track: '#2E4A46',
   line: '#6CC4B8',
   lineSoft: '#25403C',
@@ -55,20 +52,20 @@ const dark: typeof light = {
   enoughSoft: '#2C3624',
   violet: '#AC9EDD',
   violetSoft: '#35304A',
-  panelFrom: '#2F6B64',
-  panelTo: '#2F6B64',
-  panelAlert: '#6B3B37',
+  panelFrom: '#202A29',
+  panelTo: '#202A29',
+  panelAlert: '#2F2321',
   panelInk: '#F4F1E8',
-  panelSoft: '#BFDDD7',
-  panelTrack: 'rgba(244,241,232,0.2)',
+  panelSoft: '#B4B0A4',
+  panelTrack: 'rgba(244,241,232,0.16)',
   panelShort: '#FFB4A6',
   between: '#AC9EDD',
 };
 
 // Acento violeta: reemplaza al aqua en acciones y panel, y el aqua pasa a ser el detalle.
 const violetAccent: Record<Scheme, Partial<typeof light>> = {
-  light: { line: '#6B579F', lineSoft: '#E6E1F2', track: '#DAD3EC', violet: '#2A8178', violetSoft: '#DCEDE8', panelFrom: '#C6BBE6', panelTo: '#C6BBE6', panelInk: '#231F2E', panelSoft: '#463C63', panelTrack: 'rgba(35,31,46,0.16)' },
-  dark: { line: '#AC9EDD', lineSoft: '#35304A', track: '#3F3858', violet: '#6CC4B8', violetSoft: '#25403C', panelFrom: '#4F4377', panelTo: '#4F4377', panelSoft: '#D6CFEE' },
+  light: { line: '#6B579F', lineSoft: '#EAE6F2', track: '#DAD3EC', violet: '#2A8178', violetSoft: '#DCEDE8', panelFrom: '#EAE6F0', panelTo: '#EAE6F0' },
+  dark: { line: '#AC9EDD', lineSoft: '#312D42', track: '#3F3858', violet: '#6CC4B8', violetSoft: '#25403C', panelFrom: '#27242F', panelTo: '#27242F' },
 };
 
 const palettes = { light, dark };
@@ -106,12 +103,9 @@ export const size = { xs: 12, sm: 14, md: 16, lg: 20, xl: 25, xxl: 32, hero: 76 
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 36 } as const;
 
-// Todo cuadrado: esquinas de 4 a 8 puntos.
-export const radius = { field: 6, sheet: 8, pill: 6 } as const;
-
-/** Sombra dura de "sello": cuánto se corre hacia abajo y a la derecha. */
-export const stamp = 4;
-export const border = 2;
+// Esquinas casi rectas y bordes de un punto.
+export const radius = { field: 8, sheet: 12, pill: 8 } as const;
+export const border = 1;
 
 export const INTERNAL = 'Entre mis cuentas';
 
@@ -128,19 +122,6 @@ export function tint(hex: string, alpha: number) {
   const h = hex.replace('#', '');
   const n = parseInt(h.length === 3 ? h.replace(/./g, (c) => c + c) : h, 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
-}
-
-/** Letra de la "insignia" de cada categoría, como el número en el círculo de una línea de Metro. */
-export function badgeLabel(name: string): string {
-  const n = name.toLowerCase();
-  if (name === 'Ingresos') return '+';
-  if (name === INTERNAL) return '⇄';
-  if (n.startsWith('otros traspasos')) return 'OT';
-  if (n.startsWith('otros pagos')) return 'O';
-  if (n.startsWith('traspasos a ')) return name.slice(12, 13).toUpperCase();
-  if (n.startsWith('mercado pago')) return 'MP';
-  if (n.startsWith('comision')) return '$';
-  return name.slice(0, 1).toUpperCase();
 }
 
 /** Saludo según la hora. */
