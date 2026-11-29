@@ -47,7 +47,7 @@ export default function Analysis() {
           )}
 
           <Section title="En qué se fue">
-            <T v="small">Toca una categoría para ver sus movimientos.</T>
+            <T v="small">Toca una categoría para destacarla; la flecha abre sus movimientos.</T>
             <CategoryBars
               items={m.categories}
               order={d.categories}
@@ -56,7 +56,7 @@ export default function Analysis() {
           </Section>
 
           <Section title="Compras por día">
-            <DailyStrip daily={m.daily} limit={dayStatus(d).allowance} />
+            <DailyStrip key={m.month} daily={m.daily} limit={dayStatus(d).allowance} upTo={d.today.startsWith(m.month) ? Number(d.today.slice(8, 10)) : undefined} />
           </Section>
         </>
       )}
@@ -70,7 +70,7 @@ export default function Analysis() {
           Con un sueldo promedio de {money(d.projection.salary)} y un gasto de {money(d.projection.spendPerCycle)} por ciclo, en 6 ciclos tendrías{' '}
           {money(d.projection.points.at(-1)?.base)}. {cutLabel}, tendrías {money(d.projection.points.at(-1)?.withCut)}.
         </T>
-        <ProjectionChart points={d.projection.points} cutLabel={cutLabel} />
+        <ProjectionChart key={d.settings.cut} points={d.projection.points} cut={d.settings.cut} />
       </Section>
 
       <Section title="Ciclos de sueldo">

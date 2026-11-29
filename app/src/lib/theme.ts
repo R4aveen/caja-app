@@ -85,9 +85,10 @@ export const color = new Proxy({} as typeof light, {
 });
 
 // Colores de categoría, en el mismo orden que la tabla de categorías de la planilla.
+// Seis tonos validados para daltonismo y contraste en cada modo; de la séptima categoría en adelante, gris.
 const lineColors = {
-  light: ['#2A8178', '#B5557A', '#8A6540', '#D1A038', '#7E6DB3', '#4C8FB0', '#D4783C', '#5C8A3E', '#8D8678'],
-  dark: ['#6CC4B8', '#E58AAE', '#C79A70', '#E8BF56', '#AC9EDD', '#79B7D6', '#EBA064', '#9CC47A', '#A19B8C'],
+  light: ['#00907F', '#C4622D', '#6F5BB5', '#A88400', '#B8447A', '#3B7DC4', '#8D8678'],
+  dark: ['#1F9E8F', '#C96A35', '#8A73CF', '#A8860F', '#CC5A8C', '#4C8AD0', '#A19B8C'],
 };
 
 export const font = {
@@ -114,7 +115,7 @@ export function categoryColor(name: string, order: string[]): string {
   if (name === INTERNAL) return color.between;
   const list = lineColors[active];
   const i = order.indexOf(name);
-  return list[i >= 0 ? i % list.length : list.length - 1];
+  return list[i >= 0 ? Math.min(i, list.length - 1) : list.length - 1];
 }
 
 /** Color con transparencia, para fondos suaves de cada categoría. */
