@@ -139,14 +139,16 @@ function revisar_(desdeForzado) {
           return;
         }
         const plain = m.getPlainBody();
+        // Los avisos del Banco de Chile son tablas en HTML: el texto plano que arma Gmail pierde las tablas
+        // y no se puede leer el destinatario ni el monto. De BancoEstado basta el texto plano.
+        const html = /bancochile/i.test(m.getFrom()) || !(plain && plain.trim());
         emails.push({
           id: m.getId(),
           from: m.getFrom(),
           subject: m.getSubject(),
           date: m.getDate().toISOString(),
-          // los avisos del Banco de Chile solo vienen en HTML
-          body: plain && plain.trim() ? plain : '',
-          html: plain && plain.trim() ? undefined : m.getBody(),
+          body: html ? '' : plain,
+          html: html ? m.getBody() : undefined,
         });
       });
     });
@@ -157,8 +159,9 @@ function revisar_(desdeForzado) {
     const alreadySeen = emails.filter(function (e) { return seen['u:' + e.id]; }).map(function (e) { return e.id; });
 
     const total = { received: 0, added: 0, linked: 0, existing: 0, ignored: 0, unrecognized: 0 };
-    for (let i = 0; i < emails.length; i += 50) {
-      const r = call_('/ingest/email', { emails: emails.slice(i, i + 50), alreadySeen: alreadySeen });
+    // de a 20: un aviso en HTML pesa ~60 KB y Vercel acepta hasta 4,5 MB por llamada
+    for (let i = 0; i < emails.length; i += 20) {
+      const r = call_('/ingest/email', { emails: emails.slice(i, i + 20), alreadySeen: alreadySeen });
       Object.keys(total).forEach(function (k) { total[k] += r[k] || 0; });
     }
     const marks = {};

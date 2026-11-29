@@ -684,15 +684,23 @@ export async function importStatement(body: unknown) {
   const mine = movements.filter((m) => m.account === account);
   // Las líneas con número de documento (BancoEstado) se reconocen por ese número: dos movimientos
   // del mismo monto el mismo día, uno en cada cartola, ya no se confunden.
-  // Un mismo número puede repetirse dentro de la cartola (una transferencia y su comisión): se cuentan las repeticiones.
+  // Una línea ya importada se reconoce por su número Y su fecha: BancoEstado recicla los números de documento
+  // (el mismo número aparece en 2024 y en 2026). Dentro de una cartola un número puede repetirse
+  // (una transferencia y su comisión): se cuentan las repeticiones.
+  const lineKey = (ref: string, date: string) => `${ref}|${date}`;
   const ids = new Map<string, number>();
-  for (const m of movements) if (m.externalId) ids.set(m.externalId, (ids.get(m.externalId) ?? 0) + 1);
+  for (const m of mine)
+    if (m.externalId && STATEMENT_REF.test(m.externalId)) {
+      const k = lineKey(m.externalId, m.date);
+      ids.set(k, (ids.get(k) ?? 0) + 1);
+    }
   const known: typeof parsed.rows = [];
   const pending: typeof parsed.rows = [];
   for (const r of parsed.rows) {
-    const left = r.ref ? (ids.get(r.ref) ?? 0) : 0;
+    const k = r.ref ? lineKey(r.ref, serialToIso(r.serial)) : '';
+    const left = k ? (ids.get(k) ?? 0) : 0;
     if (left > 0) {
-      ids.set(r.ref!, left - 1);
+      ids.set(k, left - 1);
       known.push(r);
     } else pending.push(r);
   }

@@ -285,6 +285,15 @@ describe('correos y cartolas juntos', () => {
   });
 });
 
+describe('números de documento reciclados', () => {
+  it('BancoEstado repite números entre años: una compra nueva con un número viejo no se descarta', async () => {
+    await commit(file(bePdf('2024-11-01', '2024-11-15', 10000, [['2024-11-05', 'Pago:almacen', null, 2190, 'be:8020998']])));
+    const r = await commit(file(bePdf('2026-11-02', '2026-11-16', 7810, [['2026-11-12', 'Pago:almacen Lo Quiere', null, 2190, 'be:8020998']])));
+    expect(r).toMatchObject({ added: 1, duplicates: 0 });
+    expect((await state()).movements.filter((m) => m.externalId === 'be:8020998')).toHaveLength(2);
+  });
+});
+
 describe('cartolas que faltan', () => {
   // tres cartolas seguidas; la del medio no llegó
   const A: R[] = [['2026-09-10', 'Pago:a', null, 1000, 'be:1']];
