@@ -118,3 +118,23 @@ describe('/puedo', () => {
     expect(canAfford(d, [], 400000).text).toContain('No te alcanza');
   });
 });
+
+describe('presupuesto desde el sueldo', () => {
+  it('cuenta solo desde el día de pago, sin traspasos tuyos ni ajustes, y reparte en los días que quedan', async () => {
+    const { cycleBudget } = await import('../src/cycle.js');
+    const list = [
+      mv('2026-10-20', 'Pago:algo viejo', null, 999999), // antes del sueldo: no cuenta
+      mv('2026-11-25', 'Pago:de Sueldos', 1000000, null),
+      mv('2026-11-25', 'Traspaso A:Bastian Rojas', null, 300000), // a mi otra cuenta, sin emparejar todavía
+      mv('2026-11-26', 'Traspaso A:Luna Barrientos', null, 200000),
+      mv('2026-11-26', 'Pago:jumbo', null, 30000),
+      mv('2026-11-27', 'Ajuste: falta la cartola', null, null, { internal: -50000, externalId: 'tramo:Banco de Chile:2026-11-01' }),
+      mv('2026-11-28', 'Pago:uber', null, 10000),
+    ];
+    const c = cycleBudget({
+      movements: list, people: null, from: '2026-11-25', today: '2026-11-29', daysLeft: 26, cushion: 200000, fixedPending: 50000, fallbackPace: 0,
+      isAdjustment: (m) => /^(ajuste|tramo):/.test(m.externalId ?? ''),
+    });
+    expect(c).toMatchObject({ income: 1000000, spent: 240000, purchases: 40000, left: 760000, days: 5, available: 510000, perDay: 19615, pace: 8000 });
+  });
+});

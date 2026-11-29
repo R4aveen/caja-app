@@ -14,6 +14,7 @@ import { TAG_KINDS, analyzePeople, effectiveOf, tagsFrom, type PeopleAnalysis, t
 import { OWN_UNTRACKED, findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, ensureRows, sheetInfo, updateValues, type Cell } from './sheets.js';
 import { reconcile } from './reconcile.js';
+import { cycleBudget } from './cycle.js';
 import { commissions, findDoubleCharges, findSubscriptions, merchantKey } from './insights.js';
 import { ADJUST_PREFIX, parseAdjustment, planAdjustment, refreshAdjustments } from './adjust.js';
 import { parseStatement, type ParsedStatement } from './statement.js';
@@ -204,12 +205,14 @@ function fixedFrom(rows: Cell[][]) {
     .filter((f) => f.name);
 }
 
-export async function getDashboard(month?: string) {
-  return (await dashboardData(month)).dashboard;
+export type BudgetBase = 'ciclo' | 'saldo';
+
+export async function getDashboard(month?: string, base: BudgetBase = 'ciclo') {
+  return (await dashboardData(month, base)).dashboard;
 }
 
 /** El dashboard y los movimientos con los que se calculó (una sola lectura de la planilla). */
-export async function dashboardData(month?: string) {
+export async function dashboardData(month?: string, base: BudgetBase = 'ciclo') {
   const [rows, names, patterns, settingsRaw, budget, cycles, projInputs, projection, fixedTotals, fixedRows, tagRows] = await batchGet([
     CAJA.rows,
     STATS.categoryNames,
@@ -252,19 +255,7 @@ export async function dashboardData(month?: string) {
       };
     }),
     settings,
-    budget: {
-      nextPayday: num(b[0]) !== null ? serialToIso(num(b[0])!) : null,
-      from: num(b[1]) !== null ? serialToIso(num(b[1])!) : null,
-      daysLeft: num(b[2]) ?? 0,
-      saldo: num(b[3]) ?? saldo,
-      cushion: num(b[4]) ?? 0,
-      available: num(b[5]) ?? 0,
-      perDay: num(b[6]) ?? 0,
-      perWeek: num(b[7]) ?? 0,
-      normalPerDay: num(b[8]) ?? 0,
-      margin: num(b[9]) ?? 0,
-      fixedPending: num(b[10]) ?? 0,
-    },
+    budget: budgetOf(b, base, { movements, people, today, saldo }),
     fixed: {
       monthly: num(fixedTotals[0]?.[0] ?? null) ?? 0,
       pending: num(fixedTotals[1]?.[0] ?? null) ?? 0,
@@ -324,6 +315,49 @@ export interface NewMovement {
   amount: number;
   account?: string;
   toAccount?: string;
+}
+
+/**
+ * Presupuesto del día. "ciclo" (por defecto): desde el último sueldo hasta hoy, sin depender de la historia.
+ * "saldo": el de la planilla (Estadísticas), que usa el saldo total de todas las cuentas.
+ */
+function budgetOf(b: Cell[], base: BudgetBase, ctx: { movements: Movement[]; people: PeopleAnalysis; today: string; saldo: number }) {
+  const sheet = {
+    nextPayday: num(b[0]) !== null ? serialToIso(num(b[0])!) : null,
+    from: num(b[1]) !== null ? serialToIso(num(b[1])!) : null,
+    daysLeft: num(b[2]) ?? 0,
+    saldo: num(b[3]) ?? ctx.saldo,
+    cushion: num(b[4]) ?? 0,
+    available: num(b[5]) ?? 0,
+    perDay: num(b[6]) ?? 0,
+    perWeek: num(b[7]) ?? 0,
+    normalPerDay: num(b[8]) ?? 0,
+    margin: num(b[9]) ?? 0,
+    fixedPending: num(b[10]) ?? 0,
+  };
+  if (base === 'saldo' || !sheet.from) return { ...sheet, base: 'saldo' as const, cycle: null };
+  const c = cycleBudget({
+    movements: ctx.movements,
+    people: ctx.people,
+    from: sheet.from,
+    today: ctx.today,
+    daysLeft: sheet.daysLeft,
+    cushion: sheet.cushion,
+    fixedPending: sheet.fixedPending,
+    fallbackPace: sheet.normalPerDay,
+    isAdjustment,
+  });
+  return {
+    ...sheet,
+    base: 'ciclo' as const,
+    available: c.available,
+    perDay: c.perDay,
+    perWeek: c.perWeek,
+    normalPerDay: c.pace,
+    margin: c.margin,
+    /** desde el sueldo hasta hoy: lo que entró, lo que salió y lo que queda */
+    cycle: { from: c.from, income: c.income, spent: c.spent, purchases: c.purchases, left: c.left, days: c.days },
+  };
 }
 
 const validAccount = (a: unknown, where: string) => {

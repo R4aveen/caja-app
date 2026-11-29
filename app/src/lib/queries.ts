@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePrefs } from './prefs';
 import { api, type FixedExpense, type NewMovement, type Settings, type TagKind } from './api';
 
-export const useDashboard = (month?: string) =>
-  useQuery({ queryKey: ['dashboard', month ?? 'actual'], queryFn: () => api.dashboard(month), staleTime: 60_000 });
+export const useDashboard = (month?: string) => {
+  const base = usePrefs().budgetBase;
+  return useQuery({ queryKey: ['dashboard', month ?? 'actual', base], queryFn: () => api.dashboard(month, base), staleTime: 60_000 });
+};
 
 export const useMovements = (month?: string) =>
   useQuery({ queryKey: ['movements', month ?? 'todos'], queryFn: () => api.movements(month), staleTime: 60_000 });

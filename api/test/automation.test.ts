@@ -20,7 +20,7 @@ vi.mock('../src/sheets.js', () => ({
     ranges.map((r) => {
       if (r.startsWith("'Caja'!A8:H")) return rows;
       if (r === "'Caja'!A8:A") return rows.map((x) => [x[0]]);
-      if (r.includes('G5:G15')) return [[46381], [46356], [25], [500000], [0], [250000], [10000], [70000], [10000], [0], [0]];
+      if (r.includes('G5:G15')) return [[46381], [46351], [25], [500000], [0], [250000], [10000], [70000], [10000], [0], [0]];
       return [];
     }),
   ),
@@ -86,7 +86,7 @@ describe('ingesta de correos', () => {
     await ingestEmails({ emails: [email('chile-cargo')] });
     vi.useRealTimers();
     expect(sent.join('\n')).toContain('Gastaste $7.640 en merpago*minimarke (Banco de Chile).');
-    expect(sent.join('\n')).toContain('Hoy llevas $31.300 y tu diario era $11.252: te pasaste por $20.048.');
+    expect(sent.join('\n')).toContain('Hoy llevas $31.300 y tu diario era $20.000: te pasaste por $11.300.');
   });
 
   it('ignora los avisos que no son movimientos y avisa los que no sabe leer', async () => {

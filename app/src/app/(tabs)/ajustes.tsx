@@ -312,6 +312,7 @@ function BudgetForm({ initial }: { initial: Settings }) {
 
   return (
     <Section title="Presupuesto">
+      <BudgetBase />
       <T v="label">Estos valores son los mismos de la pestaña Resumen de la planilla. Si los cambias aquí, cambian allá.</T>
       <Field label="Colchón que quieres guardar ($)" value={form.cushion} onChangeText={set('cushion')} keyboardType="number-pad" hint="Se descuenta antes de calcular cuánto puedes gastar al día." />
       <Field label="Recorte para la proyección (%)" value={form.cut} onChangeText={set('cut')} keyboardType="number-pad" error={errors.cut} />
@@ -327,6 +328,29 @@ function BudgetForm({ initial }: { initial: Settings }) {
       {done && !save.isPending ? <Notice tone="enough" title="Presupuesto guardado" body="La planilla ya recalculó todo." /> : null}
       <Button label="Guardar presupuesto" onPress={submit} loading={save.isPending} disabled={!!errors.cut || !!errors.days} />
     </Section>
+  );
+}
+
+/** Desde el último sueldo (no depende de la historia completa) o con el saldo total de la planilla. */
+function BudgetBase() {
+  const prefs = usePrefs();
+  return (
+    <View style={{ gap: space.sm }}>
+      <T v="strong">Cuánto puedes gastar se calcula</T>
+      <Choice
+        options={[
+          { value: 'ciclo', label: 'Desde el sueldo' },
+          { value: 'saldo', label: 'Con el saldo total' },
+        ]}
+        value={prefs.budgetBase}
+        onChange={(v) => setPrefs({ budgetBase: v as 'ciclo' | 'saldo' })}
+      />
+      <T v="small">
+        {prefs.budgetBase === 'ciclo'
+          ? 'Lo que entró desde el último día de pago menos lo que salió, sin contar traspasos entre tus cuentas. No le afecta si falta una cartola antigua. El colchón es lo que quieres que te sobre de este sueldo.'
+          : 'El saldo de todas tus cuentas en la planilla. Necesita que la historia esté completa y cuadrada con el banco.'}
+      </T>
+    </View>
   );
 }
 

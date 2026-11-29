@@ -10,10 +10,12 @@ export interface Prefs {
   motion: boolean;
   haptics: boolean;
   account: string;
+  /** cómo se calcula cuánto puedes gastar: desde el último sueldo, o con el saldo total de la planilla */
+  budgetBase: 'ciclo' | 'saldo';
 }
 
 const KEY = 'caja.prefs';
-const DEFAULTS: Prefs = { theme: 'system', accent: 'aqua', hideAmounts: false, motion: true, haptics: true, account: 'Banco de Chile' };
+const DEFAULTS: Prefs = { theme: 'system', accent: 'aqua', hideAmounts: false, motion: true, haptics: true, account: 'Banco de Chile', budgetBase: 'ciclo' };
 
 let current = DEFAULTS;
 const listeners = new Set<() => void>();

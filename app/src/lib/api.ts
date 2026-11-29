@@ -87,6 +87,9 @@ export interface Dashboard {
     normalPerDay: number;
     margin: number;
     fixedPending?: number;
+    /** ciclo: desde el último sueldo; saldo: con el saldo total (pestaña Estadísticas) */
+    base?: 'ciclo' | 'saldo';
+    cycle?: { from: string; income: number; spent: number; purchases: number; left: number; days: number } | null;
   };
   cycles: {
     start: string;
@@ -290,7 +293,11 @@ async function request<T>(path: string, init: RequestInit = {}, conn?: Connectio
 }
 
 export const api = {
-  dashboard: (month?: string) => request<Dashboard>(`/dashboard${month ? `?month=${month}` : ''}`),
+  dashboard: (month?: string, base: 'ciclo' | 'saldo' = 'ciclo') => {
+    const qs = new URLSearchParams({ base });
+    if (month) qs.set('month', month);
+    return request<Dashboard>(`/dashboard?${qs}`);
+  },
   movements: (month?: string) =>
     request<{ movements: Movement[]; categories: string[]; accounts?: string[] }>(`/movements${month ? `?month=${month}` : ''}`),
   pending: () => request<Pending>('/pending'),

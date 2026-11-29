@@ -137,7 +137,17 @@ function Body({ d }: { d: Dashboard }) {
   return (
     <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
-        <Stat icon="wallet" label="Saldo total" value={money(b.saldo)} hint={d.lastMovement ? `Último movimiento ${shortDate(d.lastMovement)}` : undefined} />
+        {b.cycle ? (
+          <Stat
+            icon="wallet"
+            label="Desde el sueldo"
+            value={money(b.cycle.left)}
+            tint={b.cycle.left < 0 ? color.short : color.ink}
+            hint={`Entró ${money(b.cycle.income)} y salió ${money(b.cycle.spent)} desde el ${shortDate(b.cycle.from)}`}
+          />
+        ) : (
+          <Stat icon="wallet" label="Saldo total" value={money(b.saldo)} hint={d.lastMovement ? `Último movimiento ${shortDate(d.lastMovement)}` : undefined} />
+        )}
         <Stat
           icon="calendar"
           label="Libre hasta el sueldo"
@@ -145,7 +155,12 @@ function Body({ d }: { d: Dashboard }) {
           hint={`${b.daysLeft} ${b.daysLeft === 1 ? 'día' : 'días'}, ${money(b.perWeek)} por semana`}
           tint={color.line}
         />
-        <Stat icon="bolt" label="Tu ritmo diario" value={money(b.normalPerDay)} hint={b.cushion ? `Con colchón de ${money(b.cushion)}` : undefined} />
+        <Stat
+          icon="bolt"
+          label="Tu ritmo diario"
+          value={money(b.normalPerDay)}
+          hint={b.cycle && b.cycle.days >= 3 ? `En compras, en ${b.cycle.days} días de este sueldo` : b.cushion ? `Con colchón de ${money(b.cushion)}` : undefined}
+        />
         <Stat icon="scale" label="Margen diario" value={money(b.margin, { sign: true })} tint={short ? color.short : color.enough} hint={short ? 'Te falta' : 'Te sobra'} />
       </View>
 

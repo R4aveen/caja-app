@@ -61,7 +61,8 @@ async function route(request: Request): Promise<Response> {
     }
   };
 
-  if (path === '/dashboard' && method === 'GET') return json(await getDashboard(month));
+  if (path === '/dashboard' && method === 'GET')
+    return json(await getDashboard(month, url.searchParams.get('base') === 'saldo' ? 'saldo' : 'ciclo'));
   if (path === '/movements' && method === 'GET') return json(await listMovements(month, url.searchParams.get('account') ?? undefined));
   if (path === '/movements' && method === 'POST') return json(await addMovements(await body()), 201);
   if (path === '/import' && method === 'POST') return json(await importStatement(await body()));

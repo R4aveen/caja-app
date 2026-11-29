@@ -53,7 +53,7 @@ function namedSomeoneElse(description: string, names: string[]) {
 const isTransfer = (description: string) => TRANSFER.test(description);
 
 /** "Traspaso A:Bastian Rojas", "Traspaso De:Bastian Pool Rojas Lillo", "Traspaso A:BancoEstado" */
-function namedYou(description: string, names: string[]) {
+export function namedYou(description: string, names: string[] = ownNames()) {
   const named = description.toLowerCase().match(/^traspaso (a|de):(.*)$/);
   if (!named) return false;
   const who = named[2].trim();
