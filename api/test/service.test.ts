@@ -118,14 +118,13 @@ describe('cuentas y traspasos propios', () => {
     expect(res.fresh[1].category).toBe('Transporte (Metro y Uber)');
   });
 
-  it('una cartola del Chile no se puede importar como otra cuenta', async () => {
+  it('una cartola del Chile se reconoce sola aunque la app mande otra cuenta', async () => {
     const SEP = process.env.CARTOLA_SEP;
     if (!SEP) return;
     const b64 = readFileSync(SEP).toString('base64');
-    await expect(importStatement({ fileBase64: b64, account: 'Tenpo' })).rejects.toThrow('Banco de Chile');
-    const ok = await importStatement({ fileBase64: b64, account: 'Banco de Chile' });
+    const ok = await importStatement({ fileBase64: b64, account: 'Tenpo' });
+    expect(ok).toMatchObject({ account: 'Banco de Chile', accountDetected: true, duplicates: 15 });
     expect(ok.fresh).toHaveLength(0);
-    expect(ok.duplicates).toBe(15);
   });
 
   it('el dashboard separa saldo por cuenta y trae gastos fijos', async () => {

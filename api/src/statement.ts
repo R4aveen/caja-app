@@ -1,11 +1,19 @@
 import * as XLSX from 'xlsx';
 import { parseCartola, type ParsedRow } from './cartola.js';
 import { isoToSerial, normalizeDescription } from './format.js';
+import { isPdf, parsePdfStatement } from './pdf.js';
 
 export interface ParsedStatement {
   emittedAt: string | null;
-  format: 'banco-de-chile' | 'generico';
+  format: 'banco-de-chile' | 'generico' | 'banco-de-chile-pdf' | 'bancoestado-pdf';
   rows: ParsedRow[];
+  /** Cuenta que se reconoció en el archivo, si se pudo. */
+  account?: string | null;
+  /** Período y saldos que trae la cartola (solo en las que los traen, como los PDF). */
+  from?: string;
+  to?: string;
+  opening?: number;
+  closing?: number;
 }
 
 const norm = (v: unknown) =>
@@ -93,7 +101,7 @@ export function parseGeneric(data: Buffer | Uint8Array): ParsedStatement {
         if (ingreso === null && egreso === null) continue;
         rows.push({ serial: isoToSerial(iso), description: normalizeDescription(text), ingreso, egreso });
       }
-      if (rows.length) return { emittedAt: null, format: 'generico', rows };
+      if (rows.length) return { emittedAt: null, format: 'generico', rows, account: accountIn(grid) };
     }
   }
   throw new Error(
@@ -101,11 +109,21 @@ export function parseGeneric(data: Buffer | Uint8Array): ParsedStatement {
   );
 }
 
-/** Usa el lector del Banco de Chile si calza; si no, el genérico. */
-export function parseStatement(data: Buffer | Uint8Array): ParsedStatement {
+/** Busca el nombre del banco en las primeras filas del archivo. */
+function accountIn(grid: unknown[][]): string | null {
+  const head = grid.slice(0, 40).flat().map(norm).join(' ');
+  if (head.includes('tenpo')) return 'Tenpo';
+  if (head.includes('bancoestado') || head.includes('banco estado') || head.includes('cuentarut')) return 'BancoEstado';
+  if (head.includes('banco de chile') || head.includes('banco edwards')) return 'Banco de Chile';
+  return null;
+}
+
+/** PDF del Banco de Chile o BancoEstado, Excel del Banco de Chile o, si no, el lector genérico. */
+export async function parseStatement(data: Buffer | Uint8Array): Promise<ParsedStatement> {
+  if (isPdf(data)) return parsePdfStatement(new Uint8Array(data));
   try {
     const c = parseCartola(data);
-    return { emittedAt: c.emittedAt, format: 'banco-de-chile', rows: c.rows };
+    return { emittedAt: c.emittedAt, format: 'banco-de-chile', rows: c.rows, account: 'Banco de Chile' };
   } catch {
     return parseGeneric(data);
   }

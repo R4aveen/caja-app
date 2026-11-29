@@ -40,7 +40,12 @@ vi.mock('../src/telegram.js', async (orig) => ({
   telegram: vi.fn(async (_m: string, p: { text: string }) => { sent.push(p.text); return { ok: true }; }),
 }));
 
+// la cartola de prueba: se reemplaza el lector para no depender de un PDF real
+let statement: unknown = null;
+vi.mock('../src/statement.js', () => ({ parseStatement: vi.fn(async () => statement) }));
+
 const { ingestEmails, parseGasto, telegramUpdate } = await import('../src/automation.js');
+const { importStatement } = await import('../src/service.js');
 
 beforeEach(() => {
   rows = base();
@@ -135,5 +140,46 @@ describe('bot', () => {
     await telegramUpdate({ message: { chat: { id: 7 }, text: '/hoy' } });
     expect(sent).toEqual(['Este bot es privado. Tu chat id es 7.']);
     expect(writes).toHaveLength(0);
+  });
+});
+
+describe('cartola de BancoEstado automática', () => {
+  const be = (rows: [string, string, number | null, number | null][], opening = 144313, closing = 156513) => ({
+    format: 'bancoestado-pdf',
+    account: 'BancoEstado',
+    emittedAt: '2026-11-26',
+    from: '2026-11-02',
+    to: '2026-11-16',
+    opening,
+    closing,
+    rows: rows.map(([d, description, ingreso, egreso]) => ({ serial: Number(d), description, ingreso, egreso })),
+  });
+
+  it('reconoce la cuenta, pone el saldo inicial, empareja el traspaso del Chile y comprueba el saldo', async () => {
+    // 04/11: traspaso del Chile a mi BancoEstado, que hasta ahora contaba como gasto
+    rows = [...base(), [46330, 'Traspaso A:Bastian Rojas', '', 20000, 'Banco de Chile', '', 'Confirmado', '']];
+    statement = be([
+      ['46328', 'Giro Caja Vecina', null, 7800],
+      ['46330', 'Traspaso De:Bastian Pool Rojas Lillo', 20000, null],
+    ]);
+    const r = await importStatement({ fileBase64: 'JVBERg==', account: 'Banco de Chile', commit: true, source: 'email' });
+    expect(r).toMatchObject({ account: 'BancoEstado', accountDetected: true, added: 2, paired: 1, opening: { action: 'add', amount: 144313 } });
+    expect(r.check).toEqual({ bank: 156513, sheet: 156513, ok: true });
+    const appended = writes.find((w) => w.range.startsWith("'Caja'!A"))!;
+    expect(appended.values[0]).toEqual([46328, 'Saldo inicial BancoEstado', '', '', 'BancoEstado', 144313, 'Confirmado', 'apertura:BancoEstado']);
+    // las dos patas del traspaso pasan a "Entre mis cuentas"
+    expect(writes.filter((w) => /'Caja'!C\d+:F/.test(w.range)).map((w) => w.values[0][3]).sort()).toEqual([-20000, 20000]);
+    expect(sent.at(-1)).toContain('Importé la cartola de BancoEstado (02/11 al 16/11).');
+    expect(sent.at(-1)).toContain('1 traspaso entre tus cuentas emparejado.');
+    expect(sent.at(-1)).toContain('El saldo cuadra con el banco: $156.513.');
+  });
+
+  it('avisa si no cuadra y qué provisorios no aparecen en la cartola', async () => {
+    rows = [...base(), [46333, 'Pago:dl*google Youtube', '', 3000, 'BancoEstado', '', 'Provisorio', 'gm:x']];
+    statement = be([['46328', 'Giro Caja Vecina', null, 7800]], 144313, 136513);
+    const r = await importStatement({ fileBase64: 'JVBERg==' });
+    expect(r.check).toEqual({ bank: 136513, sheet: 133513, ok: false });
+    expect(r.notInStatement).toEqual([{ date: '2026-11-07', description: 'Pago:dl*google Youtube', amount: 3000 }]);
+    expect(writes).toHaveLength(0); // sin commit no escribe
   });
 });

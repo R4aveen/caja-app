@@ -99,7 +99,7 @@ Todos piden el header `x-api-key`, salvo `/api/health`.
 | `GET /api/dashboard?month=AAAA-MM` | Presupuesto, ciclos, proyección, mes elegido con categorías y compras por día, últimos movimientos |
 | `GET /api/movements?month=AAAA-MM` | Movimientos del mes, del más nuevo al más viejo |
 | `POST /api/movements` | `{ items: [{ date, kind, name, amount }] }`; `kind`: `pago`, `traspaso_a`, `traspaso_de`, `sueldo`, `otro_ingreso`, `otro_egreso` o `interno` (con `account` y `toAccount`) |
-| `POST /api/import` | `{ fileBase64, account, commit? }`; sin `commit` solo muestra qué agregaría y qué se emparejaría |
+| `POST /api/import` | `{ fileBase64, account?, commit? }`; reconoce la cuenta sola (PDF y Excel del Chile, PDF de BancoEstado); sin `commit` solo muestra qué haría. Responde `account`, `accountDetected`, `period`, `opening`, `check` (cuadra con el banco), `notInStatement`, `confirmed`, `fresh` |
 | `PUT /api/fixed` | `{ items: [{ name, amount, day, match, active }] }`; reemplaza la lista de Gastos fijos |
 | `POST /api/pair` | Vuelve a buscar traspasos entre tus cuentas para emparejar |
 | `PUT /api/settings` | `{ cushion, cut, antThreshold, postPaydayDays }`; escribe en Resumen!E12:E15 |
@@ -132,6 +132,17 @@ Se ignoran los pagos rechazados, los pasajes que no se pudieron cobrar, cambios 
 - el mismo correo dos veces se reconoce por su ID;
 - si ya habías anotado el gasto a mano (o venía de la cartola), el correo solo le pone el ID;
 - un traspaso a tu propia cuenta se anota con sus dos patas de una vez, venga primero el correo de salida o el de llegada.
+
+**Cartolas solas.** El Banco de Chile (mensual) y BancoEstado (cada ~15 días) mandan la cartola en PDF con clave. El script las detecta y las importa sin que hagas nada:
+
+- reconoce de qué banco y cuenta es, sin elegir nada;
+- comprueba cada línea contra el saldo que trae la cartola; si algo no calza, no importa nada;
+- confirma los provisorios y agrega lo que faltaba;
+- la primera cartola de una cuenta pone su **saldo inicial** (va en "Entre mis cuentas", así no cuenta como ingreso del mes);
+- empareja los traspasos entre tus cuentas ("TEF DE BASTIAN POOL ROJAS LILLO" con el "Traspaso A:Bastian Rojas" del Chile), con hasta 3 días de diferencia cuando las dos patas tienen tu nombre;
+- te manda por Telegram cuántos nuevos, confirmados y traspasos hubo, y si el saldo de la planilla **cuadra con el del banco**; si no, cuánto falta y qué provisorios no aparecieron.
+
+Para abrir los PDF agrega en Vercel `CARTOLA_PDF_PASSWORD` con los 4 últimos dígitos de tu RUT (sin dígito verificador). Para traer las cartolas antiguas, en el script ejecuta una vez `importarCartolasAntiguas` (desde septiembre, de la más antigua a la más nueva; repetirla no duplica nada).
 
 **Telegram.** Por cada movimiento nuevo te llega un mensaje con lo que llevas del día y lo que te queda. A las 8 llega el resumen: el diario de hoy, lo de ayer, gastos fijos de los próximos 3 días y provisorios que no aparecen en la cartola hace más de 5 días. Comandos del bot: `/hoy`, `/gasto 4500 almuerzo` (agrega `bancoestado` o `tenpo` al final si no fue con el Chile), `/pendientes`.
 
