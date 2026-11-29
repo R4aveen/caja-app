@@ -132,7 +132,7 @@ function Automatic() {
     <Section title="Lo que entra solo" action={<TextLink label="Por confirmar" onPress={() => router.push('/por-confirmar')} />}>
       <Group style={{ paddingVertical: space.md, gap: space.md }}>
         <T v="label">Los avisos por correo del Banco de Chile y BancoEstado se anotan solos, como provisorios, si tienes instalado el Apps Script.</T>
-        <T v="label">Tenpo entra solo con la cartola. Importar una cartola también confirma lo provisorio.</T>
+        <T v="label">Las cartolas del Banco de Chile y BancoEstado que llegan a tu correo se importan solas: confirman lo provisorio, emparejan los traspasos y te avisan si el saldo cuadra con el banco. Tenpo entra solo con la cartola que importes tú.</T>
         <T v="label">Si configuraste el bot de Telegram, avisa cada gasto y manda un resumen a las 8. Responde /hoy, /gasto y /pendientes.</T>
       </Group>
     </Section>

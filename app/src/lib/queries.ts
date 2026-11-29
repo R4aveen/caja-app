@@ -22,7 +22,7 @@ export function useAddMovements() {
 
 export function useImportCommit() {
   const refresh = useRefreshAll();
-  return useMutation({ mutationFn: (v: { b64: string; account: string }) => api.importCommit(v.b64, v.account), onSuccess: refresh });
+  return useMutation({ mutationFn: (v: { b64: string; account?: string }) => api.importCommit(v.b64, v.account), onSuccess: refresh });
 }
 
 export function useSaveSettings() {

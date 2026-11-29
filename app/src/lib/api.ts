@@ -118,8 +118,17 @@ export interface Dashboard {
 
 export interface ImportResult {
   emittedAt: string | null;
-  format?: 'banco-de-chile' | 'generico';
+  format?: 'banco-de-chile' | 'generico' | 'banco-de-chile-pdf' | 'bancoestado-pdf';
   account?: string;
+  /** true si la cuenta salió del archivo y no de lo que mandó la app */
+  accountDetected?: boolean;
+  period?: { from: string; to: string } | null;
+  /** primera cartola de la cuenta: su saldo anterior queda como saldo inicial */
+  opening?: { action: 'add' | 'update'; amount: number; date: string } | null;
+  /** saldo que trae la cartola contra cómo queda la planilla al final del período */
+  check?: { bank: number; sheet: number; ok: boolean } | null;
+  /** provisorios del período que no aparecen en la cartola */
+  notInStatement?: { date: string; description: string; amount: number }[];
   total: number;
   duplicates: number;
   fresh: (Omit<Movement, 'row' | 'status' | 'externalId'> & { betweenAccounts?: boolean })[];
@@ -195,9 +204,10 @@ export const api = {
     request<{ movements: Movement[]; categories: string[]; accounts?: string[] }>(`/movements${month ? `?month=${month}` : ''}`),
   pending: () => request<Pending>('/pending'),
   add: (items: NewMovement[]) => request<{ added: number; paired?: number }>('/movements', { method: 'POST', body: JSON.stringify({ items }) }),
-  importPreview: (fileBase64: string, account: string) =>
+  // la cuenta es opcional: la API la reconoce en el archivo y solo usa esta si no puede
+  importPreview: (fileBase64: string, account?: string) =>
     request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account }) }),
-  importCommit: (fileBase64: string, account: string) =>
+  importCommit: (fileBase64: string, account?: string) =>
     request<ImportResult>('/import', { method: 'POST', body: JSON.stringify({ fileBase64, account, commit: true }) }),
   saveFixed: (items: FixedExpense[]) => request<FixedSummary>('/fixed', { method: 'PUT', body: JSON.stringify({ items }) }),
   settings: (s: Partial<Settings>) => request<{ settings: Settings }>('/settings', { method: 'PUT', body: JSON.stringify(s) }),

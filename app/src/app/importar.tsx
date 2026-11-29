@@ -11,26 +11,40 @@ import { buzz, getPrefs } from '@/lib/prefs';
 import { useDashboard, useImportCommit } from '@/lib/queries';
 import { color, space } from '@/lib/theme';
 
-const HELP: Record<string, string> = {
-  'Banco de Chile': 'Descarga la cartola histórica desde el sitio del Banco de Chile (archivo .xls).',
-  BancoEstado: 'Descarga los movimientos de tu CuentaRUT desde el sitio de BancoEstado en Excel o CSV.',
-  Tenpo: 'Exporta tus movimientos desde la app o el sitio de Tenpo en Excel o CSV.',
-};
+const NEEDS_ACCOUNT = /de qué cuenta/i;
 
 export default function ImportScreen() {
   const order = useDashboard().data?.categories ?? [];
   const commit = useImportCommit();
+  // la cuenta solo se pregunta si la API no la reconoce en el archivo
   const [account, setAccount] = useState(() => getPrefs().account);
+  const [askAccount, setAskAccount] = useState(false);
   const [file, setFile] = useState<{ name: string; b64: string } | null>(null);
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<ImportResult | null>(null);
 
+  const read = async (b64: string, chosen?: string) => {
+    setReading(true);
+    setError(null);
+    try {
+      setPreview(await api.importPreview(b64, chosen));
+      setAskAccount(false);
+    } catch (e) {
+      const message = (e as Error).message;
+      if (NEEDS_ACCOUNT.test(message)) setAskAccount(true);
+      else setError(message);
+    } finally {
+      setReading(false);
+    }
+  };
+
   const pick = async () => {
     setError(null);
     setPreview(null);
     setDone(null);
+    setAskAccount(false);
     const res = await DocumentPicker.getDocumentAsync({
       copyToCacheDirectory: true,
       base64: Platform.OS === 'web',
@@ -39,28 +53,26 @@ export default function ImportScreen() {
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'text/csv',
         'text/comma-separated-values',
+        'application/pdf',
         'application/octet-stream',
       ],
     });
     if (res.canceled) return;
     const asset = res.assets[0];
-    setReading(true);
     try {
       // En la web no existe expo-file-system: el selector entrega el archivo como data URI.
       const b64 = Platform.OS === 'web' ? (asset.base64 ?? '').replace(/^data:[^,]*,/, '') : await new File(asset.uri).base64();
       setFile({ name: asset.name, b64 });
-      setPreview(await api.importPreview(b64, account));
+      await read(b64);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setReading(false);
     }
   };
 
   const confirm = async () => {
     if (!file) return;
     try {
-      const r = await commit.mutateAsync({ b64: file.b64, account });
+      const r = await commit.mutateAsync({ b64: file.b64, account: preview?.account ?? account });
       buzz(true);
       setDone(r);
       setPreview(null);
@@ -72,28 +84,34 @@ export default function ImportScreen() {
   const fresh = preview?.fresh ?? [];
   const confirmed = preview?.confirmed ?? [];
   const confirmedDone = done?.confirmed?.length ?? 0;
-  const action = [
-    fresh.length ? `Agregar ${fresh.length}` : '',
-    confirmed.length ? `${fresh.length ? 'confirmar' : 'Confirmar'} ${confirmed.length}` : '',
-  ]
-    .filter(Boolean)
-    .join(' y ');
+  const action =
+    [fresh.length ? `Agregar ${fresh.length}` : '', confirmed.length ? `${fresh.length ? 'confirmar' : 'Confirmar'} ${confirmed.length}` : '']
+      .filter(Boolean)
+      .join(' y ') || (preview?.opening ? 'Guardar saldo inicial' : '');
   const pairs = fresh.filter((m) => m.betweenAccounts).length;
   const net = fresh.filter((m) => !m.betweenAccounts).reduce((s, m) => s + (m.ingreso ?? 0) - (m.egreso ?? 0), 0);
 
   return (
     <Screen contentStyle={{ paddingTop: space.lg }}>
-      {!preview && !done && (
+      {!preview && !done && !askAccount && (
         <>
-          <View style={{ gap: space.sm }}>
-            <T v="label">¿De qué cuenta es la cartola?</T>
-            <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={account} onChange={setAccount} />
-          </View>
           <T v="body">
-            {HELP[account]} Se agregan los movimientos que todavía no están, se confirman los provisorios que calcen y los traspasos entre tus cuentas que calcen por fecha y monto no se cuentan como gasto ni ingreso.
+            Elige la cartola: el PDF que te llega al correo o el Excel o CSV que descargas del banco. El banco y la cuenta los reconozco solo.
+          </T>
+          <T v="label">
+            Se agregan los movimientos que faltan, se confirman los provisorios que calcen y los traspasos entre tus cuentas no cuentan como gasto ni ingreso. Las cartolas del Banco de Chile y BancoEstado que llegan a tu correo se importan solas.
           </T>
           <Button label={reading ? 'Leyendo la cartola' : 'Elegir archivo'} onPress={pick} loading={reading} />
         </>
+      )}
+      {askAccount && file && !preview && (
+        <View style={{ gap: space.md }}>
+          <T v="section">{file.name}</T>
+          <T v="body">Este archivo no dice de qué banco es. ¿De qué cuenta son estos movimientos?</T>
+          <Choice options={ACCOUNTS.map((a) => ({ value: a, label: a }))} value={account} onChange={setAccount} />
+          <Button label={`Leer como ${account}`} onPress={() => read(file.b64, account)} loading={reading} />
+          <Button label="Elegir otro archivo" kind="quiet" onPress={pick} />
+        </View>
       )}
       {reading && <Loading label="Comparando con la planilla" />}
       {error ? <Notice tone="short" title="No se pudo importar" body={error} /> : null}
@@ -101,6 +119,7 @@ export default function ImportScreen() {
       {done && (
         <View style={{ gap: space.lg }}>
           <Notice tone="enough" title={doneTitle(done.added, confirmedDone, done.account)} body={doneBody(done.paired)} />
+          <Checks r={done} />
           {confirmedDone > 0 && <ConfirmedList items={done.confirmed!} />}
           <Button label="Volver" onPress={() => router.back()} />
           <Button label="Importar otra cartola" kind="quiet" onPress={() => setDone(null)} />
@@ -113,9 +132,15 @@ export default function ImportScreen() {
             <T v="section">{file?.name}</T>
             <T v="label">
               {preview.account}
-              {preview.emittedAt ? `, emitida el ${shortDate(preview.emittedAt)}` : ''}: {plural(preview.total)}, {preview.duplicates} ya {preview.duplicates === 1 ? 'estaba' : 'estaban'} en la planilla.
+              {preview.period
+                ? `, del ${shortDate(preview.period.from)} al ${shortDate(preview.period.to)}`
+                : preview.emittedAt
+                  ? `, emitida el ${shortDate(preview.emittedAt)}`
+                  : ''}
+              : {plural(preview.total)}, {preview.duplicates} ya {preview.duplicates === 1 ? 'estaba' : 'estaban'} en la planilla.
             </T>
           </View>
+          <Checks r={preview} pending />
           {confirmed.length > 0 && <ConfirmedList items={confirmed} pending />}
           {fresh.length > 0 && (
             <>
@@ -148,6 +173,55 @@ export default function ImportScreen() {
         </View>
       )}
     </Screen>
+  );
+}
+
+/** Saldo inicial, si cuadra con el banco y lo provisorio que la cartola no trae. */
+function Checks({ r, pending }: { r: ImportResult; pending?: boolean }) {
+  const to = r.period ? shortDate(r.period.to) : '';
+  return (
+    <>
+      {r.opening ? (
+        <Notice
+          tone="info"
+          title={`Saldo inicial de ${r.account}: ${money(r.opening.amount)}`}
+          body={`Es la cartola más antigua que hay de ${r.account}, así que su saldo anterior ${pending ? 'queda' : 'quedó'} como punto de partida. No cuenta como ingreso del mes.`}
+        />
+      ) : null}
+      {r.check ? (
+        r.check.ok ? (
+          <Notice tone="enough" title="Cuadra con el banco" body={`Al ${to}, ${r.account} ${pending ? 'queda' : 'quedó'} en ${money(r.check.bank)}, igual que en la cartola.`} />
+        ) : (
+          <Notice
+            tone="short"
+            title={`No cuadra por ${money(Math.abs(r.check.sheet - r.check.bank))}`}
+            body={`Al ${to} el banco dice ${money(r.check.bank)} y la planilla ${pending ? 'quedaría' : 'quedó'} en ${money(r.check.sheet)}. Puede faltar una cartola anterior o haber algo anotado a mano con otro monto.`}
+          />
+        )
+      ) : null}
+      {r.notInStatement?.length ? (
+        <View style={{ gap: space.sm }}>
+          <T v="strong">No aparecen en esta cartola</T>
+          <T v="label">Están provisorios dentro del período pero el banco no los trae. Revisa si se anularon o si el monto fue otro.</T>
+          <Group>
+            {r.notInStatement.map((m, i) => (
+              <View key={i}>
+                {i > 0 && <Rule />}
+                <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md }}>
+                  <T v="body" style={{ flex: 1 }} numberOfLines={1}>
+                    {displayName(m.description)}
+                  </T>
+                  <T v="small">{shortDate(m.date)}</T>
+                  <T v="strong" style={{ fontVariant: ['tabular-nums'] }}>
+                    {money(m.amount)}
+                  </T>
+                </View>
+              </View>
+            ))}
+          </Group>
+        </View>
+      ) : null}
+    </>
   );
 }
 
