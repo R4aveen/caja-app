@@ -235,6 +235,8 @@ export function parseBancoChileLines(lines: PdfLine[]): PdfStatement | null {
       throw new Error(`La cartola del Banco de Chile no cuadra el ${date.s}: calculé ${balance} y la cartola dice ${saldo.s}.`);
     const [, d, m] = date.s.match(DM)!;
     rows.push({
+      // el Banco de Chile no trae número de documento: la línea se identifica por su cartola y su posición
+      ref: `bch:${to}:${rows.length + 1}`,
       serial: isoToSerial(iso(d, m, yearFor(m))),
       description: normalizeDescription(description),
       ingreso: isAbono ? value : null,

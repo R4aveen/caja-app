@@ -140,6 +140,13 @@ export default function ImportScreen() {
               : {plural(preview.total)}, {preview.duplicates} ya {preview.duplicates === 1 ? 'estaba' : 'estaban'} en la planilla.
             </T>
           </View>
+          {!action && (
+            <Notice
+              tone="enough"
+              title={preview.duplicates === preview.total ? 'Ya tenías esta cartola completa' : 'Todo esto ya está en tu planilla'}
+              body="No hay nada que agregar ni confirmar. Puedes subir la misma cartola las veces que quieras: los movimientos que ya están no se vuelven a anotar."
+            />
+          )}
           <Checks r={preview} pending />
           {confirmed.length > 0 && <ConfirmedList items={confirmed} pending />}
           {fresh.length > 0 && (
@@ -164,11 +171,7 @@ export default function ImportScreen() {
               </Group>
             </>
           )}
-          {action ? (
-            <Button label={action} onPress={confirm} loading={commit.isPending} />
-          ) : (
-            <Notice tone="info" title="Todo esto ya está en tu planilla" body="No hay nada que agregar ni confirmar." />
-          )}
+          {action ? <Button label={action} onPress={confirm} loading={commit.isPending} disabled={commit.isPending} /> : null}
           <Button label="Elegir otro archivo" kind="quiet" onPress={() => setPreview(null)} />
         </View>
       )}

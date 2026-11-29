@@ -65,9 +65,26 @@ const AMOUNT = /^(monto|importe|valor|monto \(\$\)|monto clp)$/;
  * Busca la fila de títulos con una columna de fecha, una de descripción y,
  * o bien columnas separadas de cargos y abonos, o bien una sola columna de monto con signo.
  */
+/**
+ * Un CSV se decodifica aquí: en UTF-8 si es válido (lo normal al descargar de una web) y si no en Latin-1
+ * (Excel en Windows). Así "Descripción" no termina como "DescripciÃ³n". Devuelve null para Excel (xls/xlsx).
+ */
+function asText(data: Buffer | Uint8Array): string | null {
+  const b = Buffer.from(data);
+  const zip = b[0] === 0x50 && b[1] === 0x4b; // xlsx
+  const ole = b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // xls
+  if (zip || ole) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^\uFEFF/, '');
+  } catch {
+    return new TextDecoder('latin1').decode(b);
+  }
+}
+
 export function parseGeneric(data: Buffer | Uint8Array): ParsedStatement {
   // raw: los CSV se leen como texto para no confundir "6.500" (seis mil quinientos) con 6,5
-  const wb = XLSX.read(data, { type: 'buffer', cellDates: true, raw: true });
+  const text = asText(data);
+  const wb = text !== null ? XLSX.read(text, { type: 'string', cellDates: true, raw: true }) : XLSX.read(data, { type: 'buffer', cellDates: true, raw: true });
   for (const name of wb.SheetNames) {
     const grid = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: null });
     for (let r = 0; r < Math.min(grid.length, 60); r++) {

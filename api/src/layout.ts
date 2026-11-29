@@ -45,3 +45,6 @@ export const FIXED = {
 
 /** Préstamos, compartidos y devoluciones: id del movimiento | tipo | persona | mi parte | nota */
 export const TAGS = { title: 'Etiquetas', range: "'Etiquetas'!A2:E", firstRow: 2 };
+
+/** Ids de líneas de cartola PDF (BancoEstado: Nº de documento; Banco de Chile: período y posición). */
+export const STATEMENT_REF = /^(be|bch):/;

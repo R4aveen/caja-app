@@ -150,6 +150,14 @@ Se ignoran los pagos rechazados, los pasajes que no se pudieron cobrar, cambios 
 
 Para abrir los PDF agrega en Vercel `CARTOLA_PDF_PASSWORD` con los 4 últimos dígitos de tu RUT (sin dígito verificador). Para traer las cartolas antiguas, en el script ejecuta una vez `importarCartolasAntiguas` (desde septiembre, de la más antigua a la más nueva; repetirla no duplica nada).
 
+**Sin duplicados, importes lo que importes.** Puedes subir la misma cartola las veces que quieras, en PDF o en Excel, en cualquier orden, desde la app o desde el correo:
+
+- cada línea de una cartola PDF tiene su identificador (BancoEstado: número de documento; Banco de Chile: cartola y posición), así que dos compras iguales el mismo día, una en cada cartola, nunca se confunden;
+- un Excel o CSV (sin identificador) se cruza por cuenta, fecha y monto con todo lo que ya está, también con lo que vino de un PDF;
+- un aviso que llega después de la cartola reconoce su línea y no la vuelve a agregar;
+- los ajustes de "cuadrar con el banco" y el saldo inicial nunca se toman como movimientos;
+- `api/test/simulation.test.ts` prueba todo esto contra una planilla simulada (y con tus PDF reales si defines `CARTOLA_PDF_BE`, `CARTOLA_PDF_CHILE` y `CARTOLA_PDF_PASSWORD`).
+
 **Telegram.** Por cada movimiento nuevo te llega un mensaje con lo que llevas del día y lo que te queda. A las 8 llega el resumen: el diario de hoy, lo de ayer, gastos fijos de los próximos 3 días y provisorios que no aparecen en la cartola hace más de 5 días. Comandos del bot: `/hoy`, `/gasto 4500 almuerzo` (agrega `bancoestado` o `tenpo` al final si no fue con el Chile), `/pendientes`, `/puedo 45000` (si te alcanza y cómo queda tu diario), `/deben` y `/suscripciones`. El resumen de la mañana también avisa alzas de suscripciones, cobros que vienen sin estar en gastos fijos y posibles cobros dobles; el día de pago resume el ciclo anterior.
 
 ### Ponerlo en marcha

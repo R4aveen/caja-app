@@ -21,6 +21,8 @@ export interface SheetRow {
 
 export interface Reconciliation<T extends StatementRow> {
   duplicates: T[];
+  /** filas de la planilla que calzaron como duplicado */
+  matched: number[];
   confirmed: { row: number; incoming: T; daysOff: number }[];
   fresh: T[];
 }
@@ -62,5 +64,10 @@ export function reconcile<T extends StatementRow>(incoming: T[], existing: Sheet
     confirmed.push({ row: c.e.row, incoming: c.r, daysOff: c.off });
   }
 
-  return { duplicates, confirmed, fresh: pending.filter((r) => !matched.has(r)) };
+  return {
+    duplicates,
+    matched: [...used].filter((row) => !confirmed.some((c) => c.row === row)),
+    confirmed,
+    fresh: pending.filter((r) => !matched.has(r)),
+  };
 }

@@ -11,7 +11,7 @@
 
 import { htmlToText, parseBankEmail, type BankEmail, type EmailMovement, type ParseResult } from './email.js';
 import { isoToSerial } from './format.js';
-import { RECONCILE_DAYS, STATUS } from './layout.js';
+import { RECONCILE_DAYS, STATEMENT_REF, STATUS } from './layout.js';
 import { HttpError, type Cell } from './sheets.js';
 import type { Movement, RowValues } from './service.js';
 
@@ -57,7 +57,7 @@ const signedRow = (m: Movement) => (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.inter
 
 export type LegOutcome =
   | { kind: 'exists'; leg: Leg; row: number | null }
-  | { kind: 'claim'; leg: Leg; row: number; asInternal: boolean }
+  | { kind: 'claim'; leg: Leg; row: number; asInternal: boolean; keepId?: boolean }
   | { kind: 'add'; leg: Leg };
 
 /** Decide qué hacer con cada pata, sin tocar la planilla. */
@@ -94,6 +94,13 @@ export function planLegs(legs: Leg[], existing: Movement[], maxDays = RECONCILE_
     if (hit) {
       claimed.add(hit.m.row);
       out.push({ kind: 'claim', leg, row: hit.m.row, asInternal: leg.internal !== '' && !hit.m.internal });
+      continue;
+    }
+    // la cartola llegó antes que el aviso: es la misma línea; se reconoce sin cambiarle el número de cartola
+    const line = near.find((x) => STATEMENT_REF.test(x.m.externalId ?? ''));
+    if (line) {
+      claimed.add(line.m.row);
+      out.push({ kind: 'claim', leg, row: line.m.row, asInternal: leg.internal !== '' && !line.m.internal, keepId: true });
       continue;
     }
     out.push({ kind: 'add', leg });
@@ -143,7 +150,7 @@ export function writesFor(plan: LegOutcome[]) {
     if (o.kind === 'add') append.push([l.serial, l.description, l.ingreso, l.egreso, l.account, l.internal, STATUS.provisional, l.id]);
     if (o.kind === 'claim') {
       if (o.asInternal) updates.push({ range: `'Caja'!C${o.row}:F${o.row}`, values: [['', '', l.account, l.internal]] });
-      updates.push({ range: `'Caja'!H${o.row}`, values: [[l.id]] });
+      if (!o.keepId) updates.push({ range: `'Caja'!H${o.row}`, values: [[l.id]] });
     }
   }
   return { append, updates };

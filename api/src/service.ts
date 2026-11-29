@@ -8,7 +8,7 @@ import {
   type Kind,
   type Rule,
 } from './format.js';
-import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATS, STATUS, TAGS } from './layout.js';
+import { ACCOUNTS, CAJA, DEFAULT_ACCOUNT, FIXED, INTERNAL_CATEGORY, RECONCILE_DAYS, SETTINGS, STATEMENT_REF, STATS, STATUS, TAGS } from './layout.js';
 import { TAG_KINDS, analyzePeople, effectiveOf, tagsFrom, type PeopleAnalysis, type Tag, type TagKind } from './people.js';
 import { OWN_UNTRACKED, findPairs } from './pairing.js';
 import { HttpError, batchGet, batchUpdate, batchUpdateValues, sheetIdOf, updateValues, type Cell } from './sheets.js';
@@ -425,7 +425,7 @@ export async function rebuildAccount(body: unknown) {
   if (confirm !== true) throw new HttpError(400, 'Esto borra filas de la planilla: manda confirm: true.');
   const { movements } = await loadCore();
   const fromStatement = (m: Movement) =>
-    m.account === account && m.status === 'confirmed' && (!m.externalId || /^(be:|apertura:)/.test(m.externalId));
+    m.account === account && m.status === 'confirmed' && (!m.externalId || STATEMENT_REF.test(m.externalId) || m.externalId.startsWith('apertura:'));
   const ownTransfer = /^traspaso (a|de):/i;
   let reverted = 0;
   const kept: RowValues[] = [];
@@ -644,19 +644,28 @@ export async function importStatement(body: unknown) {
       known.push(r);
     } else pending.push(r);
   }
-  // se cruza solo dentro de la misma cuenta, sin tocar filas que ya son de otra línea de cartola;
-  // un traspaso interno cuenta con su monto original
-  const existing = mine
-    .filter((m) => !m.externalId?.startsWith('be:'))
+  // Se cruza dentro de la misma cuenta, con su monto con signo (un traspaso interno cuenta con su monto original).
+  // Los ajustes y el saldo inicial nunca son movimientos del banco.
+  const candidates = mine
+    .filter((m) => !m.externalId?.startsWith(ADJUST_PREFIX) && !m.externalId?.startsWith('apertura:'))
     .map((m) => ({
       row: m.row,
       serial: isoToSerial(m.date),
       signed: (m.ingreso ?? 0) - (m.egreso ?? 0) + (m.internal ?? 0),
       provisional: m.status === 'provisional',
+      statementLine: STATEMENT_REF.test(m.externalId ?? ''),
     }));
-  const rec = reconcile(pending, existing, RECONCILE_DAYS);
-  const { fresh, confirmed } = rec;
-  const duplicates = [...known, ...rec.duplicates];
+  // 1) líneas con número (PDF): no se cruzan con líneas de otra cartola, que ya tienen el suyo;
+  //    así dos movimientos iguales el día que comparten dos cartolas no se confunden
+  const withRef = pending.filter((r) => r.ref);
+  const recRef = reconcile(withRef, candidates.filter((c) => !c.statementLine), RECONCILE_DAYS);
+  // 2) líneas sin número (Excel, CSV): se cruzan con todo lo que quede, también con lo que vino de un PDF
+  const used = new Set([...recRef.confirmed.map((c) => c.row), ...recRef.matched]);
+  const withoutRef = pending.filter((r) => !r.ref);
+  const recPlain = reconcile(withoutRef, candidates.filter((c) => !used.has(c.row)), RECONCILE_DAYS);
+  const fresh = [...recRef.fresh, ...recPlain.fresh];
+  const confirmed = [...recRef.confirmed, ...recPlain.confirmed];
+  const duplicates = [...known, ...recRef.duplicates, ...recPlain.duplicates];
   const byRow = new Map(movements.map((m) => [m.row, m]));
 
   // saldo inicial: si la cartola es la más antigua que tenemos de esta cuenta, su "saldo anterior" entra como punto de partida
@@ -684,7 +693,7 @@ export async function importStatement(body: unknown) {
       if (opening?.action === 'update' && m.row === openingRow?.row) continue;
       const serial = confirmedSerial.get(m.row) ?? isoToSerial(m.date);
       // el último día lo comparte con la cartola siguiente: sus líneas no cuentan para esta
-      const nextStatement = serial === toSerial && m.externalId?.startsWith('be:') && !refs.has(m.externalId);
+      const nextStatement = serial === toSerial && STATEMENT_REF.test(m.externalId ?? '') && !refs.has(m.externalId ?? undefined);
       const adjustment = m.externalId?.startsWith(ADJUST_PREFIX);
       if (serial <= toSerial && !nextStatement && !adjustment) sheet += signed(m);
       if (m.status === 'provisional' && !adjustment && !confirmedSerial.has(m.row) && serial >= fromSerial && serial <= toSerial) notInStatement.push(m);

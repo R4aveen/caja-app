@@ -62,6 +62,7 @@ describe('cartola PDF del Banco de Chile', () => {
   it('lee el período, cruza el año nuevo y cuadra con el saldo final', () => {
     const r = parseBancoChileLines(chile)!;
     expect(r).toMatchObject({ account: 'Banco de Chile', from: '2026-12-30', to: '2027-01-30', opening: 100000, closing: 1055600 });
+    expect(r.rows.map((x) => x.ref)).toEqual(['bch:2027-01-30:1', 'bch:2027-01-30:2', 'bch:2027-01-30:3']);
     expect(r.rows.map((x) => [serialToIso(x.serial), x.description, x.ingreso, x.egreso])).toEqual([
       ['2026-12-31', 'Pago:fu Kang', null, 34400],
       ['2026-12-31', 'Traspaso A:Bastian Rojas', null, 10000],
