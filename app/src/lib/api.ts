@@ -82,6 +82,8 @@ export interface Dashboard {
     saldo: number;
     cushion: number;
     available: number;
+    /** lo libre sin recortar en 0 (negativo si ya te pasaste) */
+    free?: number;
     perDay: number;
     perWeek: number;
     normalPerDay: number;

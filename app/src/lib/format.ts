@@ -191,12 +191,12 @@ export function originOf(m: Origin) {
  */
 export function dayStatus(d: {
   today: string;
-  budget: { available: number; daysLeft: number };
+  budget: { available: number; free?: number; daysLeft: number };
   week: { date: string; purchases: number }[];
 }) {
   const last = d.week?.at(-1);
   const spent = last && last.date === d.today ? last.purchases : 0;
-  const allowance = Math.max(0, Math.round((d.budget.available + spent) / Math.max(1, d.budget.daysLeft)));
+  const allowance = Math.max(0, Math.round(((d.budget.free ?? d.budget.available) + spent) / Math.max(1, d.budget.daysLeft)));
   return { spent, allowance, left: allowance - spent };
 }
 

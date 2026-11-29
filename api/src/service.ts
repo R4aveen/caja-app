@@ -342,12 +342,15 @@ function budgetOf(b: Cell[], base: BudgetBase, ctx: { movements: Movement[]; peo
     saldo: num(b[3]) ?? ctx.saldo,
     cushion: num(b[4]) ?? 0,
     available: num(b[5]) ?? 0,
+    free: 0,
     perDay: num(b[6]) ?? 0,
     perWeek: num(b[7]) ?? 0,
     normalPerDay: num(b[8]) ?? 0,
     margin: num(b[9]) ?? 0,
     fixedPending: num(b[10]) ?? 0,
   };
+  // `available` nunca baja de 0; `free` conserva cuánto falta cuando ya te pasaste
+  sheet.free = sheet.available > 0 ? sheet.available : Math.min(0, sheet.saldo - sheet.fixedPending - sheet.cushion);
   if (base === 'saldo' || !sheet.from) return { ...sheet, base: 'saldo' as const, cycle: null };
   const c = cycleBudget({
     movements: ctx.movements,
@@ -364,6 +367,7 @@ function budgetOf(b: Cell[], base: BudgetBase, ctx: { movements: Movement[]; peo
     ...sheet,
     base: 'ciclo' as const,
     available: c.available,
+    free: c.free,
     perDay: c.perDay,
     perWeek: c.perWeek,
     normalPerDay: c.pace,
@@ -615,6 +619,8 @@ async function saveStatementRecord(record: StatementRecord, statements: Statemen
 /** Agrega, cambia o borra los ajustes de tramo de una cuenta según la cadena de cartolas. */
 export async function applyGaps(account?: string) {
   const { movements, statements } = await loadCore();
+  // sin cartolas registradas no hay cadena que revisar
+  if (!statements.length) return { changed: 0 };
   const changes = planGaps(movements, statements, account);
   if (!changes.length) return { changed: 0 };
   const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(2, 4)}`;
@@ -677,6 +683,8 @@ export async function setBankBalance(body: unknown) {
 
 export async function addMovements(body: unknown) {
   const result = await addMovementsRaw(body);
+  // primero los tramos: el ajuste del banco se calcula con ellos incluidos
+  await applyGaps().catch((e) => console.error('tramos', e));
   await applyAdjustments().catch((e) => console.error('ajustes', e));
   return result;
 }
@@ -796,7 +804,10 @@ export async function importStatement(body: unknown) {
   const chain = thisRecord
     ? [...statements.filter((r) => !(r.account === account && r.from === thisRecord.from && r.to === thisRecord.to)), thisRecord]
     : statements;
-  const gaps = gapsOf(chain).filter((g) => g.account === account);
+  // lo que se va a confirmar pasa a la fecha del banco y deja de estar provisorio
+  const confirmedDates = new Map(confirmed.map((c) => [c.row, serialToIso(c.incoming.serial)]));
+  const afterImport = movements.map((m) => (confirmedDates.has(m.row) ? { ...m, date: confirmedDates.get(m.row)!, status: 'confirmed' as const } : m));
+  const gaps = gapsOf(chain, afterImport).filter((g) => g.account === account);
 
   let check: { bank: number; sheet: number; ok: boolean } | null = null;
   const notInStatement: Movement[] = [];
@@ -856,6 +867,7 @@ export async function importStatement(body: unknown) {
     else if (confirmed.some((c) => c.daysOff > 0) || opening?.action === 'update') await sortCaja();
     if (fresh.length || confirmed.length) paired = (await pairTransfers()).paired;
     if (thisRecord) await saveStatementRecord(thisRecord, statements, parsed.format);
+    else if (fresh.length || confirmed.length) await applyGaps(account);
     // la cartola trae lo que faltaba: el ajuste de esa cuenta se borra o se achica
     if (parsed.to && movements.some((m) => m.externalId?.startsWith(ADJUST_PREFIX))) await applyAdjustments({ [account]: parsed.to });
   }

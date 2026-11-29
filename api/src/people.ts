@@ -77,7 +77,9 @@ export function analyzePeople(movements: Movement[], tags: Map<string, Tag>): Pe
     return p;
   };
 
-  const sorted = movements.slice().sort((a, b) => a.date.localeCompare(b.date) || a.row - b.row);
+  // dentro del día, primero las salidas: la planilla deja arriba los ingresos y una devolución
+  // del mismo día se leería antes que el préstamo
+  const sorted = movements.slice().sort((a, b) => a.date.localeCompare(b.date) || Number(!!a.ingreso) - Number(!!b.ingreso) || a.row - b.row);
   for (const m of sorted) {
     if (m.internal) continue;
     const tag = m.externalId ? tags.get(m.externalId) : undefined;

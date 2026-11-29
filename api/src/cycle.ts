@@ -20,6 +20,8 @@ export interface CycleBudget {
   /** días desde el sueldo, contando hoy */
   days: number;
   available: number;
+  /** lo libre sin recortar en 0: negativo si ya te comiste los fijos pendientes o el colchón */
+  free: number;
   perDay: number;
   perWeek: number;
   /** ritmo real de compras en este ciclo */
@@ -44,21 +46,27 @@ export function cycleBudget(opts: {
   const { movements, people, from, today, daysLeft, cushion, fixedPending, fallbackPace, isAdjustment } = opts;
   // plata que se mueve entre tus cuentas no es gasto ni ingreso, aunque todavía no esté emparejada
   const ownMove = (m: Movement) => namedYou(m.description) || OWN_UNTRACKED.test(m.description);
+  // el banco fecha en el día hábil siguiente lo del fin de semana: ya salió de tu cuenta aunque la
+  // fecha todavía no llegue. Un sueldo con fecha futura sí queda fuera: abre el ciclo que viene.
+  const nextSalary = (m: Movement) => m.date > today && !!m.ingreso && /sueldos/i.test(m.description);
   const inCycle = movements.filter(
-    (m) => m.date >= from && m.date <= today && !m.internal && !isAdjustment(m) && !m.externalId?.startsWith('apertura:') && !ownMove(m),
+    (m) => m.date >= from && !nextSalary(m) && !m.internal && !isAdjustment(m) && !m.externalId?.startsWith('apertura:') && !ownMove(m),
   );
   let income = 0;
   let spent = 0;
   let purchases = 0;
   for (const m of inCycle) {
+    // lo que queda es plata real: un préstamo sale de tu bolsillo aunque no sea gasto
+    income += m.ingreso ?? 0;
+    spent += m.egreso ?? 0;
+    // el ritmo de compras sí descuenta préstamos y partes ajenas
     const e = effectiveOf(m, people);
-    income += e.in;
-    spent += e.out;
     if (e.out && !m.description.startsWith('Traspaso')) purchases += e.out;
   }
   const left = income - spent;
   const days = Math.max(1, Math.round((Date.parse(today) - Date.parse(from)) / DAY) + 1);
-  const available = Math.max(0, left - fixedPending - cushion);
+  const free = left - fixedPending - cushion;
+  const available = Math.max(0, free);
   const remaining = Math.max(1, daysLeft);
   const perDay = Math.round(available / remaining);
   // con menos de 3 días el ritmo propio todavía no dice mucho
@@ -72,6 +80,7 @@ export function cycleBudget(opts: {
     left,
     days,
     available,
+    free,
     perDay,
     perWeek: perDay * 7,
     pace,

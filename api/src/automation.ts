@@ -3,7 +3,7 @@
 import { legsOf, parseEmails, planLegs, writesFor, type EmailReport, type Leg } from './ingest.js';
 import { serialToIso } from './format.js';
 import { ACCOUNTS, STALE_DAYS } from './layout.js';
-import { addMovements, appendRows, applyAdjustments, dashboardData, insightsFrom, getDashboard, loadCore, pairTransfers, todayInChile, type Movement } from './service.js';
+import { addMovements, appendRows, applyAdjustments, applyGaps, dashboardData, insightsFrom, getDashboard, loadCore, pairTransfers, todayInChile, type Movement } from './service.js';
 import { batchUpdateValues } from './sheets.js';
 import { clp, notify, telegram } from './telegram.js';
 
@@ -19,7 +19,7 @@ export function dayStatus(d: Dashboard, movements: Movement[]) {
   const spent = todays.filter(isPurchase).reduce((s, m) => s + (m.egreso ?? 0), 0);
   const days = Math.max(1, d.budget.daysLeft);
   // se suman de vuelta las compras de hoy para que el diario no se achique con cada compra del día
-  const allowance = Math.max(0, Math.round((d.budget.available + spent) / days));
+  const allowance = Math.max(0, Math.round((d.budget.free + spent) / days));
   return { today, spent, allowance, left: allowance - spent, daysLeft: d.budget.daysLeft, nextPayday: d.budget.nextPayday };
 }
 
@@ -49,6 +49,8 @@ export async function ingestEmails(body: unknown) {
   if (updates.length) await batchUpdateValues(updates);
   if (append.length) await appendRows(append, movements.length ? Math.max(...movements.map((m) => m.row)) : undefined);
   const paired = append.length ? (await pairTransfers()).paired : 0;
+  // un aviso dentro de un tramo sin cartola achica el ajuste de ese tramo
+  if (append.length || updates.length) await applyGaps();
   // un aviso de antes de la fecha en que cuadraste con el banco achica el ajuste
   if ((append.length || updates.length) && movements.some((m) => m.externalId?.startsWith('ajuste:'))) await applyAdjustments();
 
@@ -183,17 +185,19 @@ export function cycleSummary(d: Dash['dashboard'], movements: Movement[], people
 export function canAfford(d: Dash['dashboard'], movements: Movement[], amount: number) {
   const s = dayStatus(d, movements);
   const days = Math.max(1, d.budget.daysLeft);
-  const available = d.budget.available + s.spent; // lo libre hasta el sueldo, contando lo de hoy
-  const after = available - s.spent - amount;
+  const free = d.budget.free;
+  const after = free - amount;
   const perDayAfter = Math.max(0, Math.round(after / days));
   if (after < 0) {
-    const fromCushion = Math.min(-after, d.budget.cushion);
+    const needed = amount - Math.max(0, free);
+    // si ya estás en rojo, parte del colchón (o todo) ya está gastado
+    const cushionLeft = Math.max(0, Math.min(d.budget.cushion, free + d.budget.cushion));
     return {
       ok: false,
       text:
-        fromCushion < -after
-          ? `No te alcanza: te faltarían ${clp(-after - d.budget.cushion)} aunque uses todo el colchón.`
-          : `Solo si sacas ${clp(fromCushion)} del colchón (${clp(d.budget.cushion)}). Te quedarías sin margen hasta el sueldo.`,
+        needed > cushionLeft
+          ? `No te alcanza: te faltarían ${clp(needed - cushionLeft)} aunque uses todo lo que queda del colchón (${clp(cushionLeft)}).`
+          : `Solo si sacas ${clp(needed)} del colchón (quedan ${clp(cushionLeft)}). Te quedarías sin margen hasta el sueldo.`,
     };
   }
   return {
@@ -259,7 +263,7 @@ export async function telegramUpdate(update: TelegramUpdate) {
       await reply(`Anotado: ${clp(parsed.amount)} en ${parsed.name} (${parsed.account}). Queda provisorio hasta que llegue el correo o la cartola.`);
     }
   } else if (command === '/puedo') {
-    const amount = Number((rest[0] ?? '').replace(/[$.]/g, '').replace(/k$/i, '000'));
+    const amount = parseAmount(rest[0] ?? '');
     if (!Number.isFinite(amount) || amount <= 0) await reply('Escríbelo así: /puedo 45000');
     else {
       const { dashboard, movements } = await dashboardData();
@@ -294,9 +298,18 @@ export async function telegramUpdate(update: TelegramUpdate) {
   return { ok: true };
 }
 
+/** "4500", "$12.990", "5k", "1.5k" o "4,5k". En miles, un punto o coma con 1 o 2 cifras es decimal. */
+export function parseAmount(raw: string) {
+  const t = raw.replace(/\$/g, '');
+  if (!/k$/i.test(t)) return Number(t.replace(/\./g, ''));
+  const n = t.slice(0, -1);
+  if (!n) return NaN;
+  return Math.round(Number(/^\d+[.,]\d{1,2}$/.test(n) ? n.replace(',', '.') : n.replace(/\./g, '')) * 1000);
+}
+
 export function parseGasto(words: string[]) {
   if (!words.length) return null;
-  const amount = Number(words[0].replace(/[$.]/g, '').replace(/k$/i, '000'));
+  const amount = parseAmount(words[0]);
   if (!Number.isFinite(amount) || amount <= 0) return null;
   let rest = words.slice(1);
   let account: string = ACCOUNTS[0];

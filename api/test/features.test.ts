@@ -112,7 +112,7 @@ describe('suscripciones, cobros dobles y comisiones', () => {
 describe('/puedo', () => {
   it('dice cómo queda el diario o cuánto saldría del colchón', async () => {
     const { canAfford } = await import('../src/automation.js');
-    const d = { today: '2026-11-29', budget: { available: 92027, daysLeft: 26, cushion: 200000 } } as never;
+    const d = { today: '2026-11-29', budget: { available: 92027, free: 92027, daysLeft: 26, cushion: 200000 } } as never;
     expect(canAfford(d, [], 45000).text).toBe('Sí. Tu diario baja de $3.540 a $1.809 por los 26 días que quedan hasta el sueldo.');
     expect(canAfford(d, [], 150000).text).toContain('Solo si sacas $57.973 del colchón');
     expect(canAfford(d, [], 400000).text).toContain('No te alcanza');
@@ -135,7 +135,7 @@ describe('presupuesto desde el sueldo', () => {
       movements: list, people: null, from: '2026-11-25', today: '2026-11-29', daysLeft: 26, cushion: 200000, fixedPending: 50000, fallbackPace: 0,
       isAdjustment: (m) => /^(ajuste|tramo):/.test(m.externalId ?? ''),
     });
-    expect(c).toMatchObject({ income: 1000000, spent: 240000, purchases: 40000, left: 760000, days: 5, available: 510000, perDay: 19615, pace: 8000 });
+    expect(c).toMatchObject({ income: 1000000, spent: 240000, purchases: 40000, left: 760000, days: 5, available: 510000, free: 510000, perDay: 19615, pace: 8000 });
   });
 });
 
