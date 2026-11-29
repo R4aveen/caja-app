@@ -23,15 +23,11 @@ const HISTORY_FROM = '2026/09/01'; // desde cuándo traer cartolas antiguas si n
 const ACTIONS = {
   revisar: function () { return revisar_(null); },
   revisar30: function () { return revisar_(Date.now() - 30 * 86400000); },
-  cartolas: function (p) { return importarCartolas_(p.desde || HISTORY_FROM); },
-  estado: function () { return estado_(); },
+  // las cartolas pueden ser decenas: corren en segundo plano por tandas y la app mira el avance con "estado"
+  cartolas: function (p) { return iniciarTrabajo_({ kind: 'cartolas', desde: p.desde || HISTORY_FROM }); },
   // borra lo que vino de cartolas de esa cuenta y las vuelve a importar todas, de la más antigua a la más nueva
-  rehacer: function (p) {
-    const rebuild = call_('/rebuild', { account: p.account || 'BancoEstado', confirm: true });
-    const result = importarCartolas_(p.desde || '2020/01/01');
-    const pair = call_('/pair');
-    return Object.assign({}, result, { rebuild: rebuild, paired: pair.paired });
-  },
+  rehacer: function (p) { return iniciarTrabajo_({ kind: 'rehacer', account: p.account || 'BancoEstado', desde: p.desde || '2020/01/01' }); },
+  estado: function () { return estado_(); },
 };
 
 /** La API llama aquí con { secret, action, desde? }. */
@@ -68,10 +64,13 @@ function estado_() {
       return null;
     }
   };
+  const job = read('CAJA_TRABAJO');
   return {
     lastCheck: Number(p.getProperty('CAJA_DESDE')) || null,
     revisar: read('CAJA_ULTIMO_revisar'),
     cartolas: read('CAJA_ULTIMO_cartolas'),
+    // trabajo en curso: qué es y cuántas cartolas lleva
+    job: job ? { kind: job.kind, done: job.next, total: job.total, startedAt: job.startedAt, step: job.step } : null,
     triggers: ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); }),
   };
 }
@@ -209,22 +208,92 @@ function importarCartola_(m, source) {
   }
 }
 
-/** Importa las cartolas desde una fecha (AAAA/MM/DD), de la más antigua a la más nueva. */
-function importarCartolas_(desde) {
+/** Cartolas desde una fecha (AAAA/MM/DD), de la más antigua a la más nueva. */
+function buscarCartolas_(desde) {
   const mensajes = [];
   GmailApp.search(QUERY + ' subject:cartola has:attachment after:' + desde, 0, 200).forEach(function (t) {
     t.getMessages().forEach(function (m) { if (esCartola_(m)) mensajes.push(m); });
   });
   mensajes.sort(function (a, b) { return a.getDate() - b.getDate(); });
-  console.log('Encontré ' + mensajes.length + ' cartolas desde ' + desde + '.');
-  // 'historial' no manda un Telegram por cada una
-  const statements = mensajes.map(function (m) { return importarCartola_(m, 'historial'); });
-  return guardar_('cartolas', { ok: statements.every(function (s) { return s.ok; }), desde: desde, statements: statements });
+  return mensajes;
 }
 
 /** Para ejecutar a mano desde el editor. */
 function importarCartolasAntiguas() {
-  importarCartolas_(HISTORY_FROM);
+  iniciarTrabajo_({ kind: 'cartolas', desde: HISTORY_FROM });
+}
+
+// ---------- trabajos largos en segundo plano ----------
+
+const JOB_BUDGET_MS = 4.5 * 60 * 1000; // Apps Script corta a los 6 minutos: se deja margen
+const PAUSE_MS = 1500; // Google Sheets permite 60 lecturas por minuto
+
+function iniciarTrabajo_(job) {
+  const p = PropertiesService.getScriptProperties();
+  const current = p.getProperty('CAJA_TRABAJO');
+  if (current) {
+    const j = JSON.parse(current);
+    // un trabajo de hace más de 20 minutos se da por perdido
+    if (Date.now() - j.startedAt < 20 * 60 * 1000) return { started: false, busy: true, job: j };
+  }
+  job.startedAt = Date.now();
+  job.step = job.kind === 'rehacer' ? 'rebuild' : 'import';
+  job.next = 0;
+  job.total = null;
+  job.statements = [];
+  p.setProperty('CAJA_TRABAJO', JSON.stringify(job));
+  programarTrabajo_();
+  return { started: true, job: { kind: job.kind } };
+}
+
+function programarTrabajo_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'trabajo') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('trabajo').timeBased().after(1000).create();
+}
+
+/** Lo corre el disparador: avanza el trabajo hasta donde alcance y, si queda, se vuelve a programar. */
+function trabajo() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'trabajo') ScriptApp.deleteTrigger(t); });
+  const p = PropertiesService.getScriptProperties();
+  const raw = p.getProperty('CAJA_TRABAJO');
+  if (!raw) return;
+  const job = JSON.parse(raw);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return programarTrabajo_();
+  const start = Date.now();
+  try {
+    if (job.step === 'rebuild') {
+      job.rebuild = call_('/rebuild', { account: job.account, confirm: true });
+      job.step = 'import';
+      p.setProperty('CAJA_TRABAJO', JSON.stringify(job));
+    }
+    const mensajes = buscarCartolas_(job.desde);
+    job.total = mensajes.length;
+    while (job.next < mensajes.length && Date.now() - start < JOB_BUDGET_MS) {
+      const r = importarCartola_(mensajes[job.next], 'historial');
+      job.statements.push(r);
+      job.next++;
+      p.setProperty('CAJA_TRABAJO', JSON.stringify(job));
+      Utilities.sleep(PAUSE_MS);
+    }
+    if (job.next < mensajes.length) return programarTrabajo_();
+    const pair = call_('/pair');
+    guardar_('cartolas', {
+      ok: job.statements.every(function (s) { return s.ok; }),
+      kind: job.kind,
+      desde: job.desde,
+      rebuild: job.rebuild,
+      paired: pair.paired,
+      statements: job.statements,
+    });
+    p.deleteProperty('CAJA_TRABAJO');
+  } catch (e) {
+    // se guarda el error y se suelta el trabajo para que se pueda volver a lanzar
+    guardar_('cartolas', { ok: false, kind: job.kind, error: e.message, statements: job.statements, rebuild: job.rebuild });
+    p.deleteProperty('CAJA_TRABAJO');
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ---------- resumen y disparadores ----------

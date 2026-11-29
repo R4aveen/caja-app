@@ -169,7 +169,9 @@ export interface GmailStatus {
   /** última revisión de correos (ms) */
   lastCheck: number | null;
   revisar: EmailRun | null;
-  cartolas: (EmailRun & { desde?: string }) | null;
+  cartolas: (EmailRun & { desde?: string; kind?: 'cartolas' | 'rehacer' }) | null;
+  /** importación de cartolas corriendo en segundo plano */
+  job?: { kind: 'cartolas' | 'rehacer'; done: number; total: number | null; startedAt: number; step: 'rebuild' | 'import' } | null;
   /** funciones que tienen disparador: revisarCorreos y resumenDiario si está instalado */
   triggers: string[];
 }
@@ -252,6 +254,6 @@ export const api = {
   // el script de Gmail corre en tu cuenta de Google; la API le pasa la orden
   gmailStatus: () => request<GmailStatus>('/gmail/status'),
   gmail: (action: GmailAction, desde?: string, account?: string) =>
-    request<EmailRun & { desde?: string }>('/gmail', { method: 'POST', body: JSON.stringify({ action, desde, account }) }),
+    request<EmailRun & { desde?: string; started?: boolean }>('/gmail', { method: 'POST', body: JSON.stringify({ action, desde, account }) }),
   test: (conn: Connection) => request<Dashboard>('/dashboard', {}, conn),
 };

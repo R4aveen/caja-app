@@ -129,11 +129,25 @@ function Preferences() {
 
 function Automatic() {
   const qc = useQueryClient();
-  const status = useQuery({ queryKey: ['gmail'], queryFn: api.gmailStatus, staleTime: 30_000, retry: false });
+  const status = useQuery({
+    queryKey: ['gmail'],
+    queryFn: api.gmailStatus,
+    staleTime: 30_000,
+    retry: false,
+    // mientras importa cartolas en segundo plano, se mira el avance cada 3 segundos
+    refetchInterval: (q) => (q.state.data?.job ? 3000 : false),
+  });
   const run = useMutation({
     mutationFn: (v: { action: GmailAction; desde?: string; account?: string }) => api.gmail(v.action, v.desde, v.account),
     onSuccess: () => qc.invalidateQueries(),
   });
+  // cuando termina un trabajo en segundo plano, la planilla cambió: se recarga todo
+  const jobKind = status.data?.job?.kind ?? null;
+  const [lastJob, setLastJob] = useState<string | null>(null);
+  if (jobKind !== lastJob) {
+    if (lastJob && !jobKind) qc.invalidateQueries();
+    setLastJob(jobKind);
+  }
   // rehacer borra filas: pide un segundo toque
   const [sure, setSure] = useState(false);
   const busy = run.isPending ? run.variables?.action : null;
@@ -158,7 +172,21 @@ function Automatic() {
       ) : null}
 
       {run.error ? <Notice tone="short" title="No se pudo" body={run.error.message} /> : null}
-      {run.data ? <RunResult r={run.data} /> : null}
+      {s?.job ? (
+        <Notice
+          tone="info"
+          title={s.job.kind === 'rehacer' ? 'Rehaciendo BancoEstado' : 'Importando cartolas'}
+          body={
+            s.job.step === 'rebuild'
+              ? 'Borrando lo que vino de cartolas…'
+              : `Van ${s.job.done}${s.job.total ? ` de ${s.job.total}` : ''} cartolas. Puedes salir de la app: sigue sola.`
+          }
+        />
+      ) : run.data?.started || run.data?.busy ? (
+        s?.cartolas ? <RunResult r={s.cartolas} /> : null
+      ) : run.data ? (
+        <RunResult r={run.data} />
+      ) : null}
 
       <Button label="Revisar correos ahora" kind="quiet" onPress={() => run.mutate({ action: 'revisar' })} loading={busy === 'revisar'} />
       <Button
@@ -195,12 +223,13 @@ function Automatic() {
 }
 
 function RunResult({ r }: { r: EmailRun }) {
-  if (r.busy) return <Notice tone="info" title="Ya hay una revisión corriendo" body="Intenta de nuevo en un minuto." />;
+  if (r.busy) return <Notice tone="info" title="Ya hay algo corriendo" body="Espera a que termine e intenta de nuevo." />;
   const e = r.emails;
   const st = r.statements ?? [];
   const bad = st.filter((x) => !x.ok || (x.check && !x.check.ok));
   const lines = [
     r.rebuild ? `Borré ${r.rebuild.removed} filas de ${r.rebuild.account} y las importé de nuevo.` : '',
+    r.error ? `Se detuvo: ${r.error}` : '',
     e ? `${e.received} correos: ${e.added} nuevos, ${e.linked} enlazados, ${e.existing} ya estaban.` : '',
     st.length ? `${st.length} ${st.length === 1 ? 'cartola' : 'cartolas'}: ${st.filter((x) => x.check?.ok).length} cuadran con el banco.` : '',
     r.paired ? `${r.paired} traspasos entre tus cuentas emparejados.` : '',
@@ -212,8 +241,8 @@ function RunResult({ r }: { r: EmailRun }) {
   ].filter(Boolean);
   return (
     <Notice
-      tone={bad.length ? 'short' : 'enough'}
-      title={bad.length ? 'Listo, pero hay cosas que revisar' : 'Listo'}
+      tone={bad.length || r.error ? 'short' : 'enough'}
+      title={r.error ? 'No terminó' : bad.length ? 'Listo, pero hay cosas que revisar' : 'Listo'}
       body={lines.join('\n') || 'No había nada nuevo.'}
     />
   );

@@ -305,12 +305,15 @@ function validate(items: unknown): NewMovement[] {
 export type RowValues = [number, string, number | '', number | '', string, number | '', string, string];
 
 /** Escribe filas al final de la tabla y luego ordena por fecha (ingresos primero dentro del día). */
-export async function appendRows(values: RowValues[]) {
-  const [existing] = await batchGet(["'Caja'!A8:A"]);
-  let last = CAJA.firstRow - 1;
-  existing.forEach((r, i) => {
-    if (r[0] !== null && r[0] !== undefined && r[0] !== '') last = CAJA.firstRow + i;
-  });
+/** knownLast: última fila con datos si ya se leyó la planilla (ahorra una lectura; Google permite 60 por minuto). */
+export async function appendRows(values: RowValues[], knownLast?: number) {
+  let last = knownLast ?? CAJA.firstRow - 1;
+  if (knownLast === undefined) {
+    const [existing] = await batchGet(["'Caja'!A8:A"]);
+    existing.forEach((r, i) => {
+      if (r[0] !== null && r[0] !== undefined && r[0] !== '') last = CAJA.firstRow + i;
+    });
+  }
   const start = last + 1;
   const end = start + values.length - 1;
   await updateValues(`'Caja'!A${start}:H${end}`, values);
@@ -546,7 +549,8 @@ export async function importStatement(body: unknown) {
     // el saldo inicial va en "Entre mis cuentas": suma al saldo pero no cuenta como ingreso del mes
     if (opening?.action === 'add')
       rows.unshift([isoToSerial(opening.date), `Saldo inicial ${account}`, '', '', account, opening.amount, STATUS.confirmed, openingId]);
-    if (rows.length) added = (await appendRows(rows)).added - (opening?.action === 'add' ? 1 : 0);
+    const lastRow = movements.length ? Math.max(...movements.map((m) => m.row)) : CAJA.firstRow - 1;
+    if (rows.length) added = (await appendRows(rows, lastRow)).added - (opening?.action === 'add' ? 1 : 0);
     else if (confirmed.some((c) => c.daysOff > 0) || opening?.action === 'update') await sortCaja();
     if (fresh.length || confirmed.length) paired = (await pairTransfers()).paired;
   }

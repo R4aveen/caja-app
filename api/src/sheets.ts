@@ -28,12 +28,24 @@ export function spreadsheetId() {
   return id;
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Esperas ante "demasiadas solicitudes": Google permite 60 lecturas por minuto. */
+export const RETRY_WAITS = [2000, 5000, 10000, 20000, 30000];
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await getAuth().getAccessToken();
-  const res = await fetch(`${BASE}/${spreadsheetId()}${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
-  });
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${BASE}/${spreadsheetId()}${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
+    });
+    if ((res.status !== 429 && res.status !== 503) || attempt >= RETRY_WAITS.length) break;
+    await sleep(RETRY_WAITS[attempt]);
+  }
+  if (res.status === 429)
+    throw new HttpError(503, 'Google Sheets está limitando las lecturas (60 por minuto). Espera un minuto y vuelve a intentar.');
   if (!res.ok) {
     const body = await res.text();
     if (res.status === 403)

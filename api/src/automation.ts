@@ -47,7 +47,7 @@ export async function ingestEmails(body: unknown) {
   const { append, updates } = writesFor(plan);
 
   if (updates.length) await batchUpdateValues(updates);
-  if (append.length) await appendRows(append);
+  if (append.length) await appendRows(append, movements.length ? Math.max(...movements.map((m) => m.row)) : undefined);
   const paired = append.length ? (await pairTransfers()).paired : 0;
 
   const reports: EmailReport[] = items.map(({ email, parsed }, index) => {
